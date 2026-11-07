@@ -219,8 +219,8 @@ window.DRAFT = {
           <th onclick="sortTable(this)">Team/Yr <span class="sort-icon">↕</span></th>
           <th onclick="sortTable(this)">Team <span class="sort-icon">↕</span></th>
           <th class="stat-real" onclick="sortTable(this)">Yds/Play <span class="sort-icon">↕</span></th>
-          <th class="stat-real" onclick="sortTable(this)">Fum% <span class="sort-icon">↕</span></th>
-          <th class="stat-real" onclick="sortTable(this)">Int% <span class="sort-icon">↕</span></th>
+          <th class="stat-real" onclick="sortTable(this)">D_Name <span class="sort-icon">↕</span></th>
+          <th class="stat-real" onclick="sortTable(this)">OL_Name <span class="sort-icon">↕</span></th>
           <th class="stat-real" onclick="sortTable(this)">Run Rating <span class="sort-icon">↕</span></th>
           <th class="stat-real" onclick="sortTable(this)">Pass Rating <span class="sort-icon">↕</span></th>
           {% if show_salary %}<th class="stat-real" onclick="sortTable(this)">Salary <span class="sort-icon">↕</span></th>{% endif %}
@@ -238,8 +238,8 @@ window.DRAFT = {
           <th onclick="sortTable(this)">Team/Yr <span class="sort-icon">↕</span></th>
           <th onclick="sortTable(this)">Team <span class="sort-icon">↕</span></th>
           <th class="stat-real" onclick="sortTable(this)">KO Avg <span class="sort-icon">↕</span></th>
-          <th class="stat-real" onclick="sortTable(this)">PR Avg <span class="sort-icon">↕</span></th>
-          <th class="stat-real" onclick="sortTable(this)">Kick Cov <span class="sort-icon">↕</span></th>
+          <th class="stat-real" onclick="sortTable(this)">KP Name <span class="sort-icon">↕</span></th>
+          <th class="stat-real" onclick="sortTable(this)">KOPR Name <span class="sort-icon">↕</span></th>
           <th class="stat-real" onclick="sortTable(this)">KO TD <span class="sort-icon">↕</span></th>
           <th class="stat-real" onclick="sortTable(this)">PR TD <span class="sort-icon">↕</span></th>
           {% if show_salary %}<th class="stat-real" onclick="sortTable(this)">Salary <span class="sort-icon">↕</span></th>{% endif %}
@@ -358,8 +358,8 @@ window.DRAFT = {
           {% endif %}
         </td>
         <td class="stat-real">{{ p.s_YdspPlay if p.s_YdspPlay is defined else '—' }}</td>
-        <td class="stat-real">{{ p['s_Fum%'] if p['s_Fum%'] is defined else '—' }}</td>
-        <td class="stat-real">{{ p['s_Int%'] if p['s_Int%'] is defined else '—' }}</td>
+        <td class="stat-real">{{ p.D_Name if p.D_Name is defined else '—' }}</td>
+        <td class="stat-real">{{ p.OL_Name if p.OL_Name is defined else '—' }}</td>
         <td class="stat-real">{{ p.s_RunRating if p.s_RunRating is defined else '—' }}</td>
         <td class="stat-real">{{ p.s_PassRating if p.s_PassRating is defined else '—' }}</td>
         {% if show_salary %}<td class="stat-real">{{ p.Salary if p.Salary is defined else '—' }}</td>{% endif %}
@@ -386,8 +386,8 @@ window.DRAFT = {
           {% endif %}
         </td>
         <td class="stat-real">{{ p.s_KO_Avg if p.s_KO_Avg is defined else '—' }}</td>
-        <td class="stat-real">{{ p.s_PR_Avg if p.s_PR_Avg is defined else '—' }}</td>
-        <td class="stat-real">{{ p.s_KickCoverage if p.s_KickCoverage is defined else '—' }}</td>
+        <td class="stat-real">{{ p.KP_Name if p.KP_Name is defined else '—' }}</td>
+        <td class="stat-real">{{ p.KOPR_Name if p.KOPR_Name is defined else '—' }}</td>
         <td class="stat-real">{{ p.s_KO_TD if p.s_KO_TD is defined else '—' }}</td>
         <td class="stat-real">{{ p.s_PR_TD if p.s_PR_TD is defined else '—' }}</td>
         {% if show_salary %}<td class="stat-real">{{ p.Salary if p.Salary is defined else '—' }}</td>{% endif %}
