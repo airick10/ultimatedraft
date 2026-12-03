@@ -44,7 +44,10 @@
 // ── the connection and the page-wide state ──
 
 // The live connection to the server. io() comes from the Socket.IO library loaded in base.html.
-const socket           = io();
+// The path matters when the site lives under a sub-path like bbsim.com/draft: plain io() always
+// dials /socket.io at the root of the domain. SCRIPT_ROOT (set in base.html) is "" locally and
+// "/draft" on the server, so this dials the right place in both.
+const socket           = io({ path: (window.SCRIPT_ROOT || '') + '/socket.io' });
 const currentDraftname = DRAFT.draftname;      // this draft's name
 const currentSport     = DRAFT.sport;          // "bb", "bk" or "fb"
 
