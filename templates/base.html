@@ -89,6 +89,9 @@
      static/draft_common.js calls. It sits in the <head> so it is ready before any page script runs.
      Keep the client on the 4.x line to match the server (Flask-SocketIO 5.3.6 in requirements.txt). #}
   <script src="https://cdn.socket.io/4.7.2/socket.io.min.js"></script>
+  {# The URL prefix the site is mounted under: "" locally, "/draft" behind nginx. draft_common.js
+     uses it to find the Socket.IO endpoint. #}
+  <script>window.SCRIPT_ROOT = {{ request.script_root|tojson }};</script>
 
   {# The browser tab's title. Each page fills it in. #}
   <title>{% block title %}{% endblock %}</title>
