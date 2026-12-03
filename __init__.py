@@ -16,6 +16,7 @@ WHO USES IT
 
 from flask import Flask                 # the web framework itself
 from flask_socketio import SocketIO     # adds WebSockets (live push updates) to Flask
+from werkzeug.middleware.proxy_fix import ProxyFix   # trusts the X-Forwarded-* headers nginx sends
 
 # ---------------------------------------------------------------------------
 # The shared Socket.IO object.
@@ -65,5 +66,13 @@ def create_app():
 
     # Connect the shared Socket.IO object to this app. Must happen after the app exists.
     socketio.init_app(app)
+
+    # Running behind nginx at a sub-path (e.g. bbsim.com/draft). nginx strips "/draft" before
+    # handing the request over and sends the header  X-Forwarded-Prefix: /draft  instead.
+    # ProxyFix reads that header (x_prefix) and sets request.script_root to "/draft", so every
+    # url_for() link automatically comes out as /draft/... . It also reads the real scheme
+    # (https) and client IP. Run locally with no nginx, none of these headers exist and nothing
+    # changes: script_root stays "" and the site works at http://localhost:5050/ like before.
+    app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1, x_prefix=1)
 
     return app
