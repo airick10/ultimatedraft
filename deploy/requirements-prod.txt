@@ -1,0 +1,10 @@
+# Server-only requirements (Linux VPS). The main requirements.txt stays as-is for local dev.
+# No eventlet or pygame here: gunicorn runs Socket.IO in plain threading mode, which
+# simple-websocket makes WebSocket-capable. One worker, many threads (see ultimatedraft.service).
+Flask>=3.0
+flask-socketio>=5.3
+simple-websocket>=1.0
+gunicorn>=23.0
+numpy>=2.0
+openpyxl>=3.1
+requests>=2.31

@@ -1,0 +1,41 @@
+# /etc/nginx/sites-available/bbsim
+# One site, many apps. Each app gets its own  location /<name>/  block.
+# Certbot will add the HTTPS (443) parts to this file for you.
+
+server {
+    listen 80;
+    listen [::]:80;
+    server_name bbsim.com www.bbsim.com;      # <- your real domain
+
+    # ---- the root: a simple landing page for now ----
+    root /srv/bbsim/www;
+    index index.html;
+    location = / {
+        try_files /index.html =404;
+    }
+
+    # ---- Ultimate Draft at /draft ----
+    location = /draft { return 301 /draft/; }   # add the trailing slash
+
+    location /draft/ {
+        # The trailing slash on proxy_pass strips "/draft" off the front, so Flask sees "/baseball"...
+        proxy_pass http://127.0.0.1:5050/;
+        # ...and this header tells Flask (via ProxyFix) to put "/draft" back on every link it builds.
+        proxy_set_header X-Forwarded-Prefix /draft;
+
+        proxy_set_header Host              $http_host;   # keeps the port; Socket.IO checks it against the browser origin
+        proxy_set_header X-Forwarded-For   $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Forwarded-Host  $http_host;
+
+        # WebSocket upgrade, for the live draft
+        proxy_http_version 1.1;
+        proxy_set_header Upgrade    $http_upgrade;
+        proxy_set_header Connection "upgrade";
+        proxy_read_timeout 3600s;   # long-lived socket connections
+        proxy_buffering off;
+    }
+
+    # ---- next app goes here, e.g. ----
+    # location /sim/ { proxy_pass http://127.0.0.1:5051/; proxy_set_header X-Forwarded-Prefix /sim; ... }
+}

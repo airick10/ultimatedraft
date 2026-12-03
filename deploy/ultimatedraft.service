@@ -1,0 +1,21 @@
+# /etc/systemd/system/ultimatedraft.service
+# Runs the draft app on 127.0.0.1:5050. nginx is the only thing that talks to it.
+[Unit]
+Description=Ultimate Draft (Flask + Socket.IO)
+After=network.target
+
+[Service]
+User=bbsim
+Group=bbsim
+# The repo is cloned as /srv/bbsim/apps/ultimatedraft, so "ultimatedraft" imports as a package
+# from here, and the drafts/ folder gets created here too.
+WorkingDirectory=/srv/bbsim/apps
+Environment="PYTHONUNBUFFERED=1"
+# -w 1 is REQUIRED: running drafts and socket connections live in this one process's memory.
+# --threads gives it room for many simultaneous browsers.
+ExecStart=/srv/bbsim/apps/venv/bin/gunicorn -w 1 --threads 100 -b 127.0.0.1:5050 ultimatedraft.wsgi:app
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target
