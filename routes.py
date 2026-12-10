@@ -59,7 +59,8 @@ from .cap import salary_of
 from collections import Counter
 import json
 from pathlib import Path
-from flask_socketio import emit
+from flask_socketio import emit, join_room
+import threading
 from . import socketio
 
 
@@ -1072,10 +1073,10 @@ def run_ai_picks_bb(draftname):
             if entry is None:
                 break
 
-            socketio.emit('pick_made', entry)
+            socketio.emit('pick_made', entry, to=draft_room(draftname, 'bb'))
 
             if is_draft_complete(load_baseball_meta(draftname), 'bb'):
-                socketio.emit('draft_complete', {'draftname': draftname})
+                socketio.emit('draft_complete', {'draftname': draftname}, to=draft_room(draftname, 'bb'))
                 break
 
             socketio.sleep(1.5)
@@ -1181,10 +1182,10 @@ def run_ai_picks_bk(draftname):
             if entry is None:
                 break
 
-            socketio.emit('pick_made', entry)
+            socketio.emit('pick_made', entry, to=draft_room(draftname, 'bk'))
 
             if is_draft_complete(load_basketball_meta(draftname), 'bk'):
-                socketio.emit('draft_complete', {'draftname': draftname})
+                socketio.emit('draft_complete', {'draftname': draftname}, to=draft_room(draftname, 'bk'))
                 break
 
             socketio.sleep(1.5)
@@ -1292,10 +1293,10 @@ def run_ai_picks_fb(draftname):
             if entry is None:
                 break
 
-            socketio.emit('pick_made', entry)
+            socketio.emit('pick_made', entry, to=draft_room(draftname, 'fb'))
 
             if is_draft_complete(load_football_meta(draftname), 'fb'):
-                socketio.emit('draft_complete', {'draftname': draftname})
+                socketio.emit('draft_complete', {'draftname': draftname}, to=draft_room(draftname, 'fb'))
                 break
 
             socketio.sleep(1.5)
@@ -1314,6 +1315,38 @@ BASE_SLOTS = {'bb': BB_ROSTER_SLOTS, 'bk': BK_ROSTER_SLOTS, 'fb': FB_ROSTER_SLOT
 
 RUNNING_DRAFTS = set()   # {(draftname, sport), ...}  drafts that are currently live
 AI_LOOPS       = set()   # {(draftname, sport), ...}  prevents duplicate AI loops
+
+# ------ DRAFT ROOMS + VIEWERS -------
+# Every draft page joins a Socket.IO "room" named after its draft (see handle_request_sync).
+# All draft events are sent only to that room, so a baseball draft's picks never land on a
+# basketball board in another tab.
+#
+# VIEWERS tracks which browser connections (sids) are watching which draft. When the last
+# viewer of a running draft leaves, we wait a short grace period (so a page refresh doesn't
+# count) and then pause it, so abandoned drafts stop making AI picks in the background.
+VIEWERS        = {}      # {sid: (draftname, sport)}
+VIEWERS_LOCK   = threading.Lock()
+EMPTY_PAUSE_SECONDS = 15
+
+
+def draft_room(draftname, sport):
+    """The Socket.IO room name for one draft, e.g. 'bb:MyLeague'."""
+    return f"{sport}:{draftname}"
+
+
+def viewer_count(key):
+    """How many open connections are watching this (draftname, sport)."""
+    with VIEWERS_LOCK:
+        return sum(1 for k in VIEWERS.values() if k == key)
+
+
+def pause_if_still_empty(draftname, sport):
+    """Background task: after the grace period, pause the draft if nobody came back."""
+    socketio.sleep(EMPTY_PAUSE_SECONDS)
+    key = (draftname, sport)
+    if viewer_count(key) == 0 and key in RUNNING_DRAFTS:
+        RUNNING_DRAFTS.discard(key)   # the AI loop checks this each pick and stops on its own
+        print(f"[ultimatedraft] auto-paused {sport}:{draftname} (no viewers)")
 
 def is_draft_complete(meta, sport):
     return meta['current_pick'] > meta['num_teams'] * ROSTER_SIZE[sport]
@@ -1623,11 +1656,11 @@ def handle_make_pick(data):
 
     # the live event also carries the real next pick number and the bonus entry
     payload = {**entry, 'next_pick': meta['current_pick'], 'bonus': bonus}
-    socketio.emit('pick_made', payload)
+    socketio.emit('pick_made', payload, to=draft_room(draftname, sport))
 
     # that was the last pick: announce it and don't start any more AI picks
     if is_draft_complete(meta, sport):
-        socketio.emit('draft_complete', {'draftname': draftname})
+        socketio.emit('draft_complete', {'draftname': draftname}, to=draft_room(draftname, sport))
         return
 
     if next_team['type'] == 'ai':
@@ -1652,11 +1685,11 @@ def handle_skip_pick(data):
         if entry is None:
             return
 
-        socketio.emit('pick_made', entry)
+        socketio.emit('pick_made', entry, to=draft_room(draftname, sport))
 
         meta = load_baseball_meta(draftname)
         if is_draft_complete(meta, 'bb'):
-            socketio.emit('draft_complete', {'draftname': draftname})
+            socketio.emit('draft_complete', {'draftname': draftname}, to=draft_room(draftname, sport))
             return
 
         next_team = get_team_by_id(meta, meta['current_team_id'])
@@ -1669,11 +1702,11 @@ def handle_skip_pick(data):
         if entry is None:
             return
 
-        socketio.emit('pick_made', entry)
+        socketio.emit('pick_made', entry, to=draft_room(draftname, sport))
 
         meta = load_basketball_meta(draftname)
         if is_draft_complete(meta, 'bk'):
-            socketio.emit('draft_complete', {'draftname': draftname})
+            socketio.emit('draft_complete', {'draftname': draftname}, to=draft_room(draftname, sport))
             return
 
         next_team = get_team_by_id(meta, meta['current_team_id'])
@@ -1686,11 +1719,11 @@ def handle_skip_pick(data):
         if entry is None:
             return
 
-        socketio.emit('pick_made', entry)
+        socketio.emit('pick_made', entry, to=draft_room(draftname, sport))
 
         meta = load_football_meta(draftname)
         if is_draft_complete(meta, 'fb'):
-            socketio.emit('draft_complete', {'draftname': draftname})
+            socketio.emit('draft_complete', {'draftname': draftname}, to=draft_room(draftname, sport))
             return
 
         next_team = get_team_by_id(meta, meta['current_team_id'])
@@ -1720,6 +1753,11 @@ def handle_request_sync(data):
     else:
         return
 
+    # put this connection in the draft's room so it only hears this draft's events
+    join_room(draft_room(draftname, sport))
+    with VIEWERS_LOCK:
+        VIEWERS[request.sid] = (draftname, sport)
+
     with open(log_path, "r", encoding="utf-8") as f:
         log = json.load(f)
 
@@ -1747,11 +1785,11 @@ def handle_start_draft(data):
 
     meta = META_LOADERS[sport](draftname)
     if is_draft_complete(meta, sport):
-        socketio.emit('draft_complete', {'draftname': draftname})
+        socketio.emit('draft_complete', {'draftname': draftname}, to=draft_room(draftname, sport))
         return
 
     RUNNING_DRAFTS.add((draftname, sport))
-    socketio.emit('draft_state', {'draftname': draftname, 'running': True})
+    socketio.emit('draft_state', {'draftname': draftname, 'running': True}, to=draft_room(draftname, sport))
 
     # if an AI team is on the clock, get it picking
     team = get_team_by_id(meta, meta['current_team_id'])
@@ -1759,9 +1797,19 @@ def handle_start_draft(data):
         socketio.start_background_task(AI_RUNNERS[sport], draftname)
 
 
+@socketio.on('disconnect')
+def handle_disconnect(*args):
+    """A browser tab closed or lost its connection. Socket.IO removes it from its rooms on
+    its own; we forget it as a viewer and schedule an auto-pause check if it was the last one."""
+    with VIEWERS_LOCK:
+        key = VIEWERS.pop(request.sid, None)
+    if key and key in RUNNING_DRAFTS and viewer_count(key) == 0:
+        socketio.start_background_task(pause_if_still_empty, *key)
+
+
 @socketio.on('pause_draft')
 def handle_pause_draft(data):
     draftname = data['draftname']
     sport     = data.get('sport', 'bb')
     RUNNING_DRAFTS.discard((draftname, sport))
-    socketio.emit('draft_state', {'draftname': draftname, 'running': False})
+    socketio.emit('draft_state', {'draftname': draftname, 'running': False}, to=draft_room(draftname, sport))
