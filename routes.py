@@ -1064,6 +1064,13 @@ def run_ai_picks_bb(draftname):
     AI_LOOPS.add(key)
     try:
         while key in RUNNING_DRAFTS:
+            # nobody is watching (tab closed or mid-refresh): hold here instead of picking.
+            # If a viewer comes back, picking resumes; if not, pause_if_still_empty() pauses
+            # the draft, which ends this loop.
+            if viewer_count(key) == 0:
+                socketio.sleep(0.5)
+                continue
+
             meta = load_baseball_meta(draftname)
             team = get_team_by_id(meta, meta['current_team_id'])
             if not team or team['type'] != 'ai':
@@ -1173,6 +1180,13 @@ def run_ai_picks_bk(draftname):
     AI_LOOPS.add(key)
     try:
         while key in RUNNING_DRAFTS:
+            # nobody is watching (tab closed or mid-refresh): hold here instead of picking.
+            # If a viewer comes back, picking resumes; if not, pause_if_still_empty() pauses
+            # the draft, which ends this loop.
+            if viewer_count(key) == 0:
+                socketio.sleep(0.5)
+                continue
+
             meta = load_basketball_meta(draftname)
             team = get_team_by_id(meta, meta['current_team_id'])
             if not team or team['type'] != 'ai':
@@ -1284,6 +1298,13 @@ def run_ai_picks_fb(draftname):
     AI_LOOPS.add(key)
     try:
         while key in RUNNING_DRAFTS:
+            # nobody is watching (tab closed or mid-refresh): hold here instead of picking.
+            # If a viewer comes back, picking resumes; if not, pause_if_still_empty() pauses
+            # the draft, which ends this loop.
+            if viewer_count(key) == 0:
+                socketio.sleep(0.5)
+                continue
+
             meta = load_football_meta(draftname)
             team = get_team_by_id(meta, meta['current_team_id'])
             if not team or team['type'] != 'ai':
