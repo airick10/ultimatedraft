@@ -6,10 +6,11 @@
   RENDERED BY:   routes.py: index()  (the "/" address). It passes no variables.
   EXTENDS:       base.html
   LINKS TO:      start_baseball ("/baseball"), start_basketball ("/basketball"), start_football ("/football"),
+                 start_hockey ("/hockey"),
                  all built with url_for('main.<function name>').
   STYLED BY:     confirm.css (the "cf-" page wrapper, title, subtitle) and setup.css (the "su-" picture cards).
                  This page has no sport theme class, so it uses the default gold colors in confirm.css.
-  PICTURES:      static/baseball.jpg, static/basketball.jpg, static/football.jpg.
+  PICTURES:      static/baseball.jpg, static/basketball.jpg, static/football.jpg, static/hockey.jpg.
   ===========================================================================================
 -#}
 {% extends "base.html" %}
@@ -38,7 +39,7 @@
   <h1 class="cf-title" style="text-align:center;font-size:2.4rem;margin-top:18px">Sports Draft</h1>
   <p class="cf-sub" style="text-align:center">Pick a sport to start a new draft or resume one.</p>
 
-  {# The three picture cards. Each is a link: the picture fills the card and the label sits over a dark fade at
+  {# The four picture cards. Each is a link: the picture fills the card and the label sits over a dark fade at
      the bottom. alt="" because the label text beside it already says what it is. #}
   <div class="su-sports">
     <a class="su-sport" href="{{ url_for('main.start_baseball') }}">
@@ -49,6 +50,9 @@
     </a>
     <a class="su-sport" href="{{ url_for('main.start_football') }}">
       <img src="{{ url_for('static', filename='football.jpg') }}" alt=""><span>Football</span>
+    </a>
+    <a class="su-sport" href="{{ url_for('main.start_hockey') }}">
+      <img src="{{ url_for('static', filename='hockey.jpg') }}" alt=""><span>Hockey</span>
     </a>
   </div>
 </div>

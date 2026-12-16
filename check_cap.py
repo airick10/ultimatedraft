@@ -2,7 +2,7 @@
 check_cap.py  --  a command-line tool that reports each team's payroll for a saved draft.
 
 HOW TO RUN (from the folder that contains the "drafts" folder)
-    python check_cap.py <draftname> <bb|bk|fb>
+    python check_cap.py <draftname> <bb|bk|fb|hk>
     python check_cap.py FallLeague bb
 
 WHAT YOU GET

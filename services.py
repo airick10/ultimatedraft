@@ -19,13 +19,15 @@ THE SECTIONS IN THIS FILE (in order)
     7. MISC ............................ team names, short positions, snake order, the pick log
     8. SLOT MATCHING ................... assign_picks_to_slots_bb / _bk / _fb (which roster slot?)
     9. TWO-WAY PLAYERS ................. twin map, add_twins, and two diagnostics reports
+   10. HOCKEY .......................... skaters + goalies: pool, save/load, meta, slot matching
 
 ------------------------------------------------------------------------------------------------
 HOW A PLAYER LOOKS INSIDE THE APP
     Every player is a dict made from one record of a JSON data file, plus keys this app adds:
 
         kind       what kind of record it is: "hitter" / "pitcher" (baseball), "defense" (basketball),
-                   "passer" / "rusher" / "receiver" / "dlineoline" / "special" (football)
+                   "passer" / "rusher" / "receiver" / "dlineoline" / "special" (football),
+                   "skater" / "goalie" (hockey)
         short_pos  the position used for filters and slots: "SS", "SP", "RP", "DH", "QB", "HB", ...
         id         a text id that is unique across the whole pool (see the prefixes below)
         team_id    added when a draft is SAVED. 0 = undrafted; otherwise the id of the drafting team
@@ -36,8 +38,9 @@ HOW A PLAYER LOOKS INSIDE THE APP
         baseball    h_<ID> (hitters)      p_<ID> (pitchers)
         basketball  <ID> (players, no prefix)      d_<ID> (defense units)
         football    qb_<ID> hb_<ID> wr_<ID> do_<ID> kp_<ID>
+        hockey      s_<ID> (skaters)      g_<ID> (goalies)
 
-THE THREE FILES SAVED FOR EVERY DRAFT (all in the "drafts" folder, sport code = bb / bk / fb)
+THE THREE FILES SAVED FOR EVERY DRAFT (all in the "drafts" folder, sport code = bb / bk / fb / hk)
     <name>_<sport>.json        the whole player pool, with each player's team_id
     <name>_<sport>_meta.json   settings and state (teams, cap, berserker, current pick, whose turn)
     <name>_<sport>_log.json    the pick-by-pick log (a list of entries, in draft order)
@@ -46,7 +49,7 @@ THE THREE FILES SAVED FOR EVERY DRAFT (all in the "drafts" folder, sport code = 
     same folder every time or your saved drafts will seem to vanish.
 
 GOTCHAS WORTH KNOWING
-    - Draft names that contain "_bb", "_bk" or "_fb" get cut off when reloaded (the loaders split the
+    - Draft names that contain "_bb", "_bk", "_fb" or "_hk" get cut off when reloaded (the loaders split the
       file name on that text). Avoid those character groups in a draft name.
     - Every JSON record needs an ID that is unique inside its own file. _index_by_id keeps only ONE
       record per ID, so duplicates make players silently disappear (see duplicate_id_report).
@@ -87,6 +90,10 @@ input_file_football_receiving = "https://filedn.com/limKzbrdG9qBWDCDLoyNoHF/file
 input_file_football_rushing = "https://filedn.com/limKzbrdG9qBWDCDLoyNoHF/files/alltime_football_rushing.json"
 input_file_football_def_ol = "https://filedn.com/limKzbrdG9qBWDCDLoyNoHF/files/alltime_football_def_ol.json"
 input_file_football_special = "https://filedn.com/limKzbrdG9qBWDCDLoyNoHF/files/alltime_football_special.json"
+
+# --- hockey: skaters (C, LW, RW, LD, RD all in one file) and goalies are two separate files ---
+input_file_hockey_skaters = "https://filedn.com/limKzbrdG9qBWDCDLoyNoHF/files/alltimeskaters.json"
+input_file_hockey_goalies = "https://filedn.com/limKzbrdG9qBWDCDLoyNoHF/files/alltimegoalies.json"
 
 #---- Normalizes Football Positions -----
 # The football data stores positions as free text, sometimes with several (like "FL SE"). The app
@@ -393,10 +400,10 @@ def delete_saved_draft(filename, sport):
     ARGUMENTS:
         filename (str) -- the PLAYER file's name as shown in the saved-drafts list, such as
                           "FallLeague_bb.json" (not a path).
-        sport    (str) -- "bb", "bk" or "fb".
+        sport    (str) -- "bb", "bk", "fb" or "hk".
 
     CALLED BY:
-        - routes.py: bb_delete, bk_delete, fb_delete (each passes its own sport code).
+        - routes.py: bb_delete, bk_delete, fb_delete, hk_delete (each passes its own sport code).
 
     RETURNS:
         None.
@@ -1791,13 +1798,13 @@ def get_team_names(num_teams, sport, human_team_name):
 
         >>> TO RENAME, ADD OR REMOVE A TEAM, EDIT THE LISTS IN THIS FUNCTION. <<<
         The name is also used to find the team's logo picture
-        (Logos/fictional/<sport>/<Name>_<bb|bk|fb>.png), so the picture's file name must match the
+        (Logos/fictional/<sport>/<Name>_<bb|bk|fb|hk>.png), so the picture's file name must match the
         spelling here exactly.
 
     ARGUMENTS:
         num_teams       (int)       -- how many AI team names to pick (only used when there are human
                                        teams to avoid).
-        sport           (str)       -- "bk", "bb" or anything else (treated as football).
+        sport           (str)       -- "bk", "bb", "hk" or anything else (treated as football).
         human_team_name (list[str]) -- the names the humans picked. They are removed from the choices
                                        so an AI team can't get the same name. Pass an empty list to get
                                        the complete list back.
@@ -1837,6 +1844,15 @@ def get_team_names(num_teams, sport, human_team_name):
         return np.random.choice(available, size=num_teams, replace=False)
 
     # ------------------------------ FOOTBALL (the "else") ------------------------------
+    elif sport == "hk":
+        hk_names = np.array(["Arctic Foxes", "Barracudas", "Bighorns", "Blizzard", "Bulldogs", "Chiefs", "Condors",
+            "Cyclones", "Express", "Firebirds", "Frost", "Generals", "Glaciers", "Grizzlies", "Huskies", "Icebreakers",
+            "Komets", "Lumberjacks", "Mustangs", "Nordics", "Outlaws", "Polar Bears", "Prowlers", "Rampage",
+            "Rustlers", "Sabertooths", "Snow Owls", "Steelheads", "Thunderbirds", "Timberwolves", "Vipers", "Yetis"])
+        if not human_team_name:
+            return hk_names
+        available = hk_names[~np.isin(hk_names, human_team_name)]
+        return np.random.choice(available, size=num_teams, replace=False)
     else:
         fb_names = np.array(["Admirals", "Aeros", "Aztecs", "Badgers", "Blaze", "Bruisers", "Cossacks", "Cougars",
             "Cruisers", "Dukes", "Generals", "Gladitors", "Hawks", "Hilltoppers", "Ironclads", "Jackrabbits", "Lunar Cats",
@@ -2401,3 +2417,407 @@ def duplicate_id_report(sport):
         extra = f"  (e.g. {', '.join(dupes[:5])})" if dupes else ""
         lines.append(f"{label}: {len(data)} records, {len(dupes)} duplicate IDs{extra}")
     return lines
+
+# =============================================================================================
+# 10. HOCKEY
+# =============================================================================================
+# Hockey works like baseball: two data files (skaters and goalies) feed ONE player pool.
+#
+#   skaters  every record's "Position" is C, LW, RW, LD or RD. They all live in one file.
+#   goalies  every record is a goalie (position "G").
+#
+# THE ROSTER (11 slots, see HK_ROSTER_SLOTS below)
+#   C, LW, RW, LD, RD    one starter at each skater position
+#   G, G                 the starting goalie plus one extra goalie (like baseball's second catcher)
+#   BN x4                bench: any player (the AI fills these with skaters)
+#
+# Keys this app adds to each record (on top of everything in the JSON):
+#   kind       "skater" or "goalie"
+#   short_pos  "C" / "LW" / "RW" / "LD" / "RD" / "G"   (used for slots, tabs and the draft log)
+#   Pos        the same value as short_pos (the confirm page groups players by "Pos")
+#   id         "s_<ID>" for skaters, "g_<ID>" for goalies (their files both start at ID 1)
+#
+# The team logo on each row comes from the record's "TM" value: Logos/hockey/<TM>.png
+# The drafting teams' (fictional) logos live at Logos/fictional/hockey/<TeamName>_hk.png
+
+# The roster every hockey team fills, in the order the roster panel shows it.
+HK_ROSTER_SLOTS = ["C", "LW", "RW", "LD", "RD", "G", "G", "BN", "BN", "BN", "BN"]
+
+# Hockey: position code -> roster slot label. Every position fills its own slot; "BN" (bench) takes
+# anyone once a player's own slot is full.
+SHORT_POS_TO_SLOT_HK = {
+    'C': 'C', 'LW': 'LW', 'RW': 'RW', 'LD': 'LD', 'RD': 'RD', 'G': 'G',
+}
+
+# The skater positions, in the order the app shows them.
+HK_SKATER_POS = ('C', 'LW', 'RW', 'LD', 'RD')
+
+
+def load_hockey_skaters_json():
+    """
+    PURPOSE:
+        Download the hockey skaters file (input_file_hockey_skaters).
+
+    ARGUMENTS:
+        none
+
+    CALLED BY:
+        - services.py: load_hockey.
+        - routes.py:   suggested_cap.
+
+    RETURNS:
+        dict -- {ID as text: skater record}. Rows with no ID (blank rows from a spreadsheet export)
+                are skipped by _index_by_id.
+    """
+    data = _read_json(input_file_hockey_skaters)
+    return _index_by_id(data) if isinstance(data, list) else data
+
+
+def load_hockey_goalies_json():
+    """
+    PURPOSE:
+        Download the hockey goalies file (input_file_hockey_goalies).
+
+    ARGUMENTS:
+        none
+
+    CALLED BY:
+        - services.py: load_hockey.
+        - routes.py:   suggested_cap.
+
+    RETURNS:
+        dict -- {ID as text: goalie record}. The goalie file ends with hundreds of empty rows (from
+                the spreadsheet it was exported from); they have no ID, so _index_by_id drops them.
+    """
+    data = _read_json(input_file_hockey_goalies)
+    return _index_by_id(data) if isinstance(data, list) else data
+
+
+def _hockey_person(_id, rec, kind):
+    """
+    PURPOSE:
+        Dress one hockey record up for the app: add kind, short_pos, Pos and a prefixed id.
+
+    ARGUMENTS:
+        _id  (str)  -- the record's own ID (as text).
+        rec  (dict) -- the record from the JSON file.
+        kind (str)  -- "skater" or "goalie".
+
+    CALLED BY:
+        - services.py: load_hockey.
+
+    RETURNS:
+        dict -- a copy of the record with id / kind / short_pos / Pos added. A skater whose Position
+                is missing or unknown counts as a center ("C").
+    """
+    if kind == "goalie":
+        pos, uid = "G", f"g_{_id}"
+    else:
+        pos = str(rec.get("Position") or "").strip().upper()
+        pos = pos if pos in HK_SKATER_POS else "C"
+        uid = f"s_{_id}"
+    return {**rec, "id": uid, "kind": kind, "short_pos": pos, "Pos": pos}
+
+
+def _hockey_sort_key(r):
+    """Goalies after skaters, then by last name, then first name (used by load_hockey and the save)."""
+    return (r.get("kind") == "goalie", str(r.get("LastName") or ""), str(r.get("FirstName") or ""))
+
+
+def load_hockey(pool, num_teams):
+    """
+    PURPOSE:
+        Build the hockey PLAYER POOL for a draft: download skaters and goalies, dress each one up
+        (_hockey_person), and (for a Random pool) cut it down to a sample sized for the number of teams.
+
+    ARGUMENTS:
+        pool      (str) -- "full" or "custom": everybody. Anything else is treated as "random": per team
+                           2 centers, 2 left wings, 2 right wings, 2 left D, 2 right D and 3 goalies
+                           (a few extra beyond the 11 roster slots so the last rounds still have choices).
+        num_teams (int) -- how many teams are in the draft.
+
+    CALLED BY:
+        - routes.py: hk_confirm (all pool types), hk_draft (always "full", then filtered), and
+                     suggested_cap indirectly through the load_*_json functions.
+
+    RETURNS:
+        list[dict] -- skaters sorted by LastName / FirstName, then the goalies the same way.
+    """
+    skaters = [_hockey_person(_id, r, "skater") for _id, r in load_hockey_skaters_json().items()]
+    goalies = [_hockey_person(_id, r, "goalie") for _id, r in load_hockey_goalies_json().items()]
+
+    if pool == "full" or pool == "custom":
+        people = skaters + goalies
+    else:
+        people = []
+        for pos in HK_SKATER_POS:
+            group = [p for p in skaters if p["short_pos"] == pos]
+            people += random.sample(group, min(num_teams * 2, len(group)))
+        people += random.sample(goalies, min(num_teams * 3, len(goalies)))
+
+    people.sort(key=_hockey_sort_key)
+    return people
+
+
+def initial_save_hockey_json(players, draftname):
+    """
+    PURPOSE:
+        Write the player file for a BRAND NEW hockey draft, with everyone undrafted (team_id 0).
+
+    ARGUMENTS:
+        players   (list[dict]) -- the pool to save (from load_hockey, possibly filtered).
+        draftname (str)        -- the draft's name; the file becomes "<draftname>_hk.json".
+
+    CALLED BY:
+        - routes.py: hk_draft (only when that draft's file doesn't exist yet).
+
+    RETURNS:
+        Path -- the location of the file that was written (drafts/<draftname>_hk.json).
+    """
+    people = [{**p, "team_id": 0, "id": p.get("id") or p.get("ID")} for p in players]
+    people.sort(key=_hockey_sort_key)
+
+    output_dir = Path("drafts")
+    output_dir.mkdir(parents=True, exist_ok=True)
+    output_path = output_dir / f"{draftname}_hk.json"
+    with open(output_path, "w", encoding="utf-8") as f:
+        json.dump(people, f, indent=2)
+    return output_path
+
+
+def initial_save_hockey_meta_json(draftname, num_teams, human_teams, ai_set, pool, cap, player_file,
+                                  berserker=False):
+    """
+    PURPOSE:
+        Write the meta file for a BRAND NEW hockey draft (teams in shuffled pick order, the settings,
+        and the starting state). Same behavior as initial_save_basketball_meta_json, sport code "hk".
+
+    ARGUMENTS:
+        draftname   (str)       -- the draft's name; the file becomes "<draftname>_hk_meta.json".
+        num_teams   (int)       -- how many teams in total.
+        human_teams (list[str]) -- names of the human-controlled teams.
+        ai_set      (list[str]) -- names of the AI-controlled teams.
+        pool        (str)       -- "full", "random" or "custom".
+        cap         (str)       -- the salary cap as digits, or "" for no cap.
+        player_file (Path|str)  -- where the player file was saved.
+        berserker   (bool)      -- True to turn on Berserker mode for the AI teams.
+
+    CALLED BY:
+        - routes.py: hk_draft (only when that draft's meta file doesn't exist yet).
+
+    RETURNS:
+        Path -- the location of the file that was written (drafts/<draftname>_hk_meta.json).
+    """
+    output_dir = Path("drafts")
+    output_dir.mkdir(parents=True, exist_ok=True)
+    output_path = output_dir / f"{draftname}_hk_meta.json"
+
+    teams = []
+    team_id = 1
+    for team in human_teams:
+        teams.append({"team_id": team_id, "team_name": team, "type": "human"})
+        team_id += 1
+    for team in ai_set:
+        teams.append({
+            "team_id": team_id,
+            "team_name": team,
+            "type": "ai",
+            "AIFocus": random.randint(1, 12),     # AI personality, see AI_FOCUS_TABLE_HK in ai.py
+            "Berserker": bool(berserker),
+        })
+        team_id += 1
+
+    random.shuffle(teams)       # the shuffled order is round 1's pick order
+
+    meta = {
+        "draftname": draftname,
+        "sport": "hk",
+        "num_teams": num_teams,
+        "human_teams": len(human_teams),
+        "ai_teams": len(ai_set),
+        "pool": pool,
+        "cap": cap,
+        "berserker": bool(berserker),
+        "player_file": str(player_file),
+        "current_pick": 1,
+        "current_team_id": teams[0]["team_id"],
+        "teams": teams,
+    }
+    with open(output_path, "w", encoding="utf-8") as f:
+        json.dump(meta, f, indent=2)
+    return output_path
+
+
+def initial_save_hockey_log_json(draftname):
+    """
+    PURPOSE:
+        Create the EMPTY pick log for a brand new hockey draft.
+
+    ARGUMENTS:
+        draftname (str) -- the draft's name; the file becomes "<draftname>_hk_log.json".
+
+    CALLED BY:
+        - routes.py: hk_draft (only when that draft's log file doesn't exist yet).
+
+    RETURNS:
+        Path -- the location of the file that was written (drafts/<draftname>_hk_log.json).
+    """
+    output_dir = Path("drafts")
+    output_dir.mkdir(parents=True, exist_ok=True)
+    output_path = output_dir / f"{draftname}_hk_log.json"
+    with open(output_path, "w", encoding="utf-8") as f:
+        json.dump([], f, indent=2)
+    return output_path
+
+
+def get_saved_hockey_drafts():
+    """
+    PURPOSE:
+        List the saved hockey drafts (for the setup page and the "name already exists" warning).
+
+    ARGUMENTS:
+        none
+
+    CALLED BY:
+        - routes.py: start_hockey and hk_confirm.
+
+    RETURNS:
+        list[str] -- player-file names like "Winter_hk.json", sorted Z to A. Empty if there is no
+                     "drafts" folder.
+    """
+    draft_dir = Path("drafts")
+    if not draft_dir.exists():
+        return []
+    return sorted((fp.name for fp in draft_dir.glob("*_hk.json")), reverse=True)
+
+
+def load_saved_hockey_draft(filename):
+    """
+    PURPOSE:
+        Reopen a saved hockey draft: read its player, meta and log files. Same job and same result
+        shape as load_saved_baseball_draft.
+
+    ARGUMENTS:
+        filename (str) -- the player file's name, e.g. "Winter_hk.json".
+
+    CALLED BY:
+        - routes.py: hk_load (the "Open" button on the hockey setup page).
+
+    RETURNS:
+        dict with keys "players", "meta", "log", "player_path", "meta_path", "log_path", "draftname".
+        Raises FileNotFoundError if the player file is missing, ValueError if it isn't a hockey file.
+    """
+    draft_dir = Path("drafts")
+    player_path = draft_dir / Path(filename).name      # .name strips any folder tricks
+    if not player_path.exists():
+        raise FileNotFoundError(f"Draft file not found: {filename}")
+    stem = player_path.stem                              # "Winter_hk"
+    if not stem.endswith("_hk"):
+        raise ValueError(f"Not a hockey draft file: {filename}")
+    draftname = stem[:-len("_hk")]
+    meta_path = draft_dir / f"{draftname}_hk_meta.json"
+    log_path  = draft_dir / f"{draftname}_hk_log.json"
+
+    with open(player_path, "r", encoding="utf-8") as f:
+        players = json.load(f)
+    meta = {}
+    if meta_path.exists():
+        with open(meta_path, "r", encoding="utf-8") as f:
+            meta = json.load(f)
+    log = []
+    if log_path.exists():
+        with open(log_path, "r", encoding="utf-8") as f:
+            log = json.load(f)
+
+    return {
+        "players":     players,
+        "meta":        meta,
+        "log":         log,
+        "player_path": player_path,
+        "meta_path":   meta_path,
+        "log_path":    log_path,
+        "draftname":   draftname,
+    }
+
+
+def load_hockey_meta(draftname):
+    """
+    PURPOSE:
+        Read a hockey draft's meta file (teams, cap, whose turn it is).
+
+    ARGUMENTS:
+        draftname (str) -- the draft's name (no "_hk" suffix).
+
+    CALLED BY:
+        - routes.py:  make_ai_pick_hk, run_ai_picks_hk, the socket handlers, META_LOADERS.
+        - exports.py: build_hk_workbook and, through _META_LOADERS, _load_draft and build_log_text.
+
+    RETURNS:
+        dict -- the contents of drafts/<draftname>_hk_meta.json.
+    """
+    with open(Path("drafts") / f"{draftname}_hk_meta.json", "r", encoding="utf-8") as f:
+        return json.load(f)
+
+
+def save_hockey_meta(draftname, meta):
+    """
+    PURPOSE:
+        Write a hockey draft's meta file back to disk after a pick.
+
+    ARGUMENTS:
+        draftname (str)  -- the draft's name.
+        meta      (dict) -- the full meta dict to save.
+
+    CALLED BY:
+        - routes.py: make_ai_pick_hk and handle_make_pick.
+
+    RETURNS:
+        None.
+    """
+    with open(Path("drafts") / f"{draftname}_hk_meta.json", "w", encoding="utf-8") as f:
+        json.dump(meta, f, indent=2)
+
+
+def assign_picks_to_slots_hk(roster_slots, team_picks):
+    """
+    PURPOSE:
+        The hockey version of assign_picks_to_slots_bb: decide which roster slot each of a team's
+        picks sits in. Used to draw the roster panel, and by the AI to know which slots are open.
+
+        Order of preference for each pick:
+          1. his own slot (C, LW, RW, LD, RD, or G for a goalie)
+          2. a bench slot (BN)
+          3. any open slot at all (only happens when a team was forced to, e.g. no goalies left)
+
+    ARGUMENTS:
+        roster_slots (list[str])  -- the team's slot labels (HK_ROSTER_SLOTS).
+        team_picks   (list[dict]) -- this team's pick-log entries, oldest first. Only "pos" is read.
+
+    CALLED BY:
+        - routes.py: hk_load and hk_draft (roster display).
+        - ai.py:     open_position_lottery_hk and the _ASSIGN table behind open_slot_labels.
+
+    RETURNS:
+        list -- the same length as roster_slots; each position holds the pick-log entry (dict) in
+                that slot, or None if empty.
+    """
+    assigned = [None] * len(roster_slots)
+    open_by_label = {}
+    for i, label in enumerate(roster_slots):
+        open_by_label.setdefault(label, []).append(i)
+
+    for pick in team_picks:
+        slot_label = SHORT_POS_TO_SLOT_HK.get(pick.get('pos', ''), 'BN')
+        target = None
+        if open_by_label.get(slot_label):
+            target = open_by_label[slot_label].pop(0)       # his own position
+        elif open_by_label.get('BN'):
+            target = open_by_label['BN'].pop(0)             # overflow onto the bench
+        else:
+            for label, indices in open_by_label.items():    # last resort: any open slot
+                if indices:
+                    target = indices.pop(0)
+                    break
+        if target is not None:
+            assigned[target] = pick
+    return assigned

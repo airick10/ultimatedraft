@@ -2,7 +2,7 @@
 check_tiers.py  --  a command-line tool that shows where every tiered player ended up.
 
 HOW TO RUN (from the folder that contains the "drafts" folder)
-    python check_tiers.py <draftname> <bb|bk|fb>
+    python check_tiers.py <draftname> <bb|bk|fb|hk>
     python check_tiers.py FallLeague bb
 
 WHAT YOU GET

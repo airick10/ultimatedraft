@@ -1,5 +1,5 @@
 """
-ai.py  --  the AI drafters for Ultimate Draft (baseball, basketball and football).
+ai.py  --  the AI drafters for Ultimate Draft (baseball, basketball, football and hockey).
 
 WHAT THIS FILE DOES
     Every time an AI-controlled team is "on the clock" (or a human's pick clock runs out), routes.py
@@ -11,6 +11,7 @@ WHAT THIS FILE DOES
         ai_select_bb(...)   baseball
         ai_select_bk(...)   basketball
         ai_select_fb(...)   football
+        ai_select_hk(...)   hockey   (its own section at the END of this file)
     Each returns the "id" of the player to draft (or None if it truly found nobody; routes.py then
     has its own fallback).
 
@@ -49,12 +50,12 @@ VOCABULARY USED THROUGHOUT
 
 ------------------------------------------------------------------------------------------------
 WHO USES THIS FILE
-    routes.py   imports: ai_select_bb, ai_select_bk, ai_select_fb (called from make_ai_pick_bb/bk/fb),
+    routes.py   imports: ai_select_bb, ai_select_bk, ai_select_fb, ai_select_hk (called from make_ai_pick_*),
                 parse_salary, to_float, open_position_lottery_bk and make_cap_checker.
     exports.py  imports: parse_salary.
 
 THINGS WORTH KNOWING (details are in the comments next to each piece)
-    - AI_FOCUS_TABLE (baseball), AI_FOCUS_TABLE_BK and AI_FOCUS_TABLE_FB are where you tune the AI's
+    - AI_FOCUS_TABLE (baseball), AI_FOCUS_TABLE_BK, AI_FOCUS_TABLE_FB and AI_FOCUS_TABLE_HK are where you tune the AI's
       personalities. CAP_SAFETY, BAL_* and UT_BACKUPS_PER_POS are the other dials.
     - The "avg_salary" argument that runs through many functions is always float('inf') today (a leftover
       from the original program). It means "no salary ceiling" and is harmless.
@@ -73,8 +74,8 @@ import re          # regular expressions, used to read the handedness balance co
 #   HB_FB_OVERFLOW            football: halfbacks and fullbacks may fill each other's slots
 #   twin_map_for              find two-way players' other record (for the cap math)
 from .services import (
-    assign_picks_to_slots_bb, assign_picks_to_slots_bk, assign_picks_to_slots_fb,
-    SHORT_POS_TO_SLOT_BB, SHORT_POS_TO_SLOT_FB, HB_FB_OVERFLOW, twin_map_for
+    assign_picks_to_slots_bb, assign_picks_to_slots_bk, assign_picks_to_slots_fb, assign_picks_to_slots_hk,
+    SHORT_POS_TO_SLOT_BB, SHORT_POS_TO_SLOT_FB, SHORT_POS_TO_SLOT_HK, HB_FB_OVERFLOW, twin_map_for
 )
 from collections import Counter                       # a dict that counts: Counter(["C","C"]) -> {"C": 2}
 from .cap import CapChecker, CapRules, salary_of      # salary-cap math (see cap.py)
@@ -1732,7 +1733,7 @@ def open_slot_labels(sport, roster_slots, team_picks):
         this to know what it still has to pay for.
 
     ARGUMENTS:
-        sport        (str)        -- "bb", "bk" or "fb".
+        sport        (str)        -- "bb", "bk", "fb" or "hk".
         roster_slots (list[str])  -- the team's slot labels.
         team_picks   (list[dict]) -- this team's pick-log entries.
 
@@ -1754,7 +1755,7 @@ def make_cap_checker(sport, roster_slots, team_picks, all_players, team_id, cap,
         much the team has already spent, which slots are open, and who the two-way twins are.
 
     ARGUMENTS:
-        sport        (str)        -- "bb", "bk" or "fb".
+        sport        (str)        -- "bb", "bk", "fb" or "hk".
         roster_slots (list[str])  -- the team's slot labels, INCLUDING one FLEX per two-way player the
                                      team has drafted.
         team_picks   (list[dict]) -- this team's pick-log entries.
@@ -1982,3 +1983,389 @@ def balance_pool(pool, net, lean):
         if ok:
             keep.append(p)
     return keep or pool
+
+
+# =============================================================================================
+# HOCKEY
+# =============================================================================================
+# Same skeleton as basketball (open slots -> cap check -> Berserker -> tiers -> archetype sort ->
+# fallbacks). The roster is C, LW, RW, LD, RD, G, G and four bench (BN) slots; see HK_ROSTER_SLOTS
+# in services.py.
+#
+# How a hockey AI team decides WHICH slot to fill this pick:
+#   - It fills its starting slots (C, LW, RW, LD, RD and both G) before it touches the bench, except
+#     for a small chance (HK_EARLY_BENCH_CHANCE) to grab a bench skater early, for variety.
+#   - The bench is filled with skaters. Most of the time (HK_BENCH_VARIETY) it backs up a position the
+#     team has only one player at; otherwise it takes the best skater available at any position.
+#     Goalies only go to the bench when no skater is left (or in Berserker mode, which can put anybody
+#     anywhere legal).
+
+HK_EARLY_BENCH_CHANCE = 0.10    # chance an AI team drafts a bench skater while starting slots are still open
+HK_BENCH_VARIETY      = 0.75    # chance a bench pick goes to a position the team has only one player at
+                                # (so the bench isn't four centers); the rest of the time: best skater, any spot
+
+# Stats where a LOWER number is better (goals-against average). Everything else sorts high-to-low.
+HK_ASCENDING_STATS = {'goals_against_avg', 'goals_against_avg_adjusted', 'GAA'}
+
+# AI personalities for hockey. Each AI team gets an AIFocus number (1-12) when the draft is created
+# (services.py: initial_save_hockey_meta_json).
+#   skater  six stat keys, read as two groups of three (like basketball): each pick, a coin flip
+#           chooses a group, then the stat is chosen 70% / 20% / 10% from that group.
+#   goalie  three stat keys, chosen 70% / 20% / 10%.
+# Keys are the JSON column names in alltimeskaters.json / alltimegoalies.json. "Salary" is a decent
+# "overall value" stat because salaries were set by how good the player is.
+AI_FOCUS_TABLE_HK = {
+    1:  {'skater': ['Salary']*6,                                              'goalie': ['Salary']*3},                                   # big spender
+    2:  {'skater': ['goals','points','Salary', 'Salary','goals','G'],         'goalie': ['save_pct_goalie','Salary','goalie_wins']},     # snipers
+    3:  {'skater': ['assists','points','Salary', 'Salary','AST','points'],    'goalie': ['Salary','save_pct_goalie','gs_above_avg']},    # playmakers
+    4:  {'skater': ['points','Salary','goals', 'Pts','Salary','assists'],     'goalie': ['goals_against_avg','Salary','save_pct_goalie']},  # point producers
+    5:  {'skater': ['plus_minus','Salary','points', 'Salary','points','DEF'], 'goalie': ['goals_against_avg','save_pct_goalie','Salary']},  # two-way, defense first
+    6:  {'skater': ['Salary','pen_min','points', 'Salary','points','PIM'],    'goalie': ['Salary','goalie_wins','save_pct_goalie']},     # enforcers (big and nasty)
+    7:  {'skater': ['Pts','G','Salary', 'Salary','Pts','AST'],                'goalie': ['SV%','GAA','Salary']},                         # Strat card readers
+    8:  {'skater': ['goals_pp','points','Salary', 'Salary','PPG','goals'],    'goalie': ['save_pct_goalie','Salary','goalie_shutouts']}, # power-play specialists
+    9:  {'skater': ['Salary','points','goals', 'Salary','assists','points'],  'goalie': ['Salary','Salary','save_pct_goalie']},           # balanced stars
+    10: {'skater': ['points','goals','assists', 'Salary','points','SHOTS'],   'goalie': ['goalie_wins','Salary','save_pct_goalie']},     # offense, offense, offense
+    11: {'skater': ['Salary','SHOTS','goals', 'Salary','points','goals_gw'],  'goalie': ['gs_above_avg','Salary','goals_against_avg']},  # shooters
+    12: {'skater': ['Salary','assists','plus_minus', 'Salary','points','DEF'],'goalie': ['goalie_shutouts','save_pct_goalie','Salary']}, # smart, steady hockey
+}
+
+
+def _is_goalie(p):
+    """True for a goalie record (kind "goalie")."""
+    return p.get('kind') == 'goalie'
+
+
+def natural_slot_hk(p):
+    """
+    PURPOSE:
+        The roster slot a hockey player belongs in by position ("G" for a goalie, else his skater spot).
+
+    ARGUMENTS:
+        p (dict) -- a player.
+
+    CALLED BY:
+        - ai.py: can_fill_hk, tier_group_hk, CAP_RULES['hk'].
+
+    RETURNS:
+        str -- "C", "LW", "RW", "LD", "RD" or "G".
+    """
+    return 'G' if _is_goalie(p) else SHORT_POS_TO_SLOT_HK.get(p.get('short_pos', ''), 'C')
+
+
+def open_position_lottery_hk(roster_slots, team_picks):
+    """
+    PURPOSE:
+        List the hockey roster slots that are still EMPTY for this team (one label per empty slot).
+
+    ARGUMENTS:
+        roster_slots (list[str])  -- the team's slot labels (HK_ROSTER_SLOTS).
+        team_picks   (list[dict]) -- this team's pick-log entries, oldest first.
+
+    CALLED BY:
+        - ai.py:     eligible_position_hk, ai_select_hk.
+        - routes.py: make_ai_pick_hk (its fallback) and the human-pick check in handle_make_pick.
+
+    RETURNS:
+        list[str] -- e.g. ["LD", "G", "BN", "BN"].
+    """
+    assigned = assign_picks_to_slots_hk(roster_slots, team_picks)
+    return [label for filled, label in zip(assigned, roster_slots) if filled is None]
+
+
+def eligible_position_hk(open_labels):
+    """
+    PURPOSE:
+        Choose which open slot the AI tries to fill THIS pick. Starting slots come first; the bench
+        only gets a look early on a small chance (HK_EARLY_BENCH_CHANCE).
+
+    ARGUMENTS:
+        open_labels (list[str]) -- from open_position_lottery_hk.
+
+    CALLED BY:
+        - ai.py: ai_select_hk.
+
+    RETURNS:
+        str | None -- a slot label, or None when the roster is full.
+    """
+    if not open_labels:
+        return None
+    starters = [label for label in open_labels if label != 'BN']
+    if starters and not ('BN' in open_labels and random.random() < HK_EARLY_BENCH_CHANCE):
+        return random.choice(starters)       # each open starting slot (two open G slots = double odds)
+    return 'BN' if 'BN' in open_labels else random.choice(open_labels)
+
+
+def can_fill_hk(player, label):
+    """
+    PURPOSE:
+        Can this player legally go in this hockey slot? (Used by Berserker mode.)
+
+    ARGUMENTS:
+        player (dict) -- a player.
+        label  (str)  -- a slot label.
+
+    CALLED BY:
+        - ai.py: ai_select_hk (passed to berserker_pick).
+
+    RETURNS:
+        bool -- True for his own position's slot, and for any bench slot (BN takes anybody).
+    """
+    return label == 'BN' or natural_slot_hk(player) == label
+
+
+def ai_sort_pool_hk(stat_key, players):
+    """
+    PURPOSE:
+        Sort hockey players best-first by one stat. Goals-against averages sort low-to-high; every other
+        stat high-to-low. Players missing the stat (or with "N/A") sort to the bottom of the list.
+        Ties break at random so the same player isn't always first.
+
+    ARGUMENTS:
+        stat_key (str)        -- a JSON column name, e.g. "points" or "save_pct_goalie".
+        players  (list[dict]) -- the players to sort.
+
+    CALLED BY:
+        - ai.py: auto_select_hk.
+
+    RETURNS:
+        list[dict] -- a new, sorted list.
+    """
+    ascending = stat_key in HK_ASCENDING_STATS
+    missing = float('inf') if ascending else float('-inf')
+
+    def value(p):
+        v = salary_of(p) if stat_key == 'Salary' else to_float(p.get(stat_key), default=None)
+        return missing if v is None else v
+
+    return sorted(players, key=lambda p: ((value(p) if ascending else -value(p)), random.random()))
+
+
+def auto_select_hk(pool, keys, three_only=False):
+    """
+    PURPOSE:
+        Archetype pick: choose a stat from the team's keys, sort the pool by it, and take one of the
+        top four with weighted randomness (the same top_four rule basketball uses: 40/30/20/10-ish).
+
+    ARGUMENTS:
+        pool       (list[dict]) -- the candidates (already filtered to the slot being filled).
+        keys       (list[str])  -- six skater keys or three goalie keys from AI_FOCUS_TABLE_HK.
+        three_only (bool)       -- True for the three-key goalie list.
+
+    CALLED BY:
+        - ai.py: ai_select_hk.
+
+    RETURNS:
+        str | None -- the chosen player's id, or None if the pool is empty.
+    """
+    if not pool:
+        return None
+    triplet = keys[0:3] if (three_only or random.randrange(100) < 50) else keys[3:6]
+    key_str = random.choices(triplet, weights=[70, 20, 10])[0]
+    ranked = ai_sort_pool_hk(key_str, pool)
+    roll = random.randrange(100)
+    idx = 0 if roll < 40 else 1 if roll < 70 else 2 if roll < 90 else 3
+    return ranked[min(idx, len(ranked) - 1)].get('id')
+
+
+def tier_group_hk(p):
+    """
+    PURPOSE:
+        The tier "group" a hockey player competes in for tier targeting (tiers.py): his natural slot.
+
+    ARGUMENTS:
+        p (dict) -- a player.
+
+    CALLED BY:
+        - ai.py: ai_select_hk (passed to tier_pick).
+
+    RETURNS:
+        str -- "C", "LW", "RW", "LD", "RD" or "G".
+    """
+    return natural_slot_hk(p)
+
+
+class HockeyCapChecker:
+    """
+    PURPOSE:
+        The hockey salary-cap checker. It answers the same two questions as cap.py's CapChecker
+        (.feasible(player) for the AI, .warning(player) for humans), but it plans for COMPETITION.
+
+        WHY: the plain CapChecker asks "could I still fill my roster with the cheapest players left?" and
+        every team counts on the SAME handful of cheap players. In a big draft (10+ teams) they can't all
+        get them, so late in the draft whole leagues finished a little over the cap. This checker first
+        "thins" the cheap end of the pool: within each position it keeps only every Nth player by salary
+        (N = the number of teams), which is roughly the price this team will actually pay once the other
+        teams have taken their share. If the thinned pool is too small to judge (say a position runs dry),
+        it falls back to the plain checker.
+
+    BUILT BY:
+        - ai.py:     make_cap_checker_hk (used by ai_select_hk).
+        - routes.py: human_cap_warning (for hockey, through make_cap_checker_hk).
+    """
+
+    def __init__(self, thin, full):
+        self.thin = thin            # CapChecker on the thinned pool (competition-aware)
+        self.full = full            # CapChecker on the whole pool (the fallback)
+        self.cap = full.cap
+        self.spent = full.spent
+
+    def _pick(self, player):
+        """The checker to trust for this player: the thinned one when it can judge him, else the full one."""
+        return self.thin if self.thin.evaluate(player) is not None else self.full
+
+    def feasible(self, player):
+        """True when drafting this player still leaves room to finish the roster under the cap."""
+        return self._pick(player).feasible(player)
+
+    def warning(self, player, tight=1.25):
+        """The human warning ({"level": "over" | "short" | "tight", ...} or None), see cap.py."""
+        return self._pick(player).warning(player, tight)
+
+
+def _thin_pool_hk(pool, num_teams):
+    """
+    PURPOSE:
+        Keep one player out of every `num_teams` (by salary, cheapest first) at each position, starting
+        from the middle of the first group. Used by make_cap_checker_hk to estimate what the cheap end of
+        the pool will really cost once every team has taken its share.
+
+    ARGUMENTS:
+        pool      (list[dict]) -- the undrafted players.
+        num_teams (int)        -- how many teams are in the draft.
+
+    CALLED BY:
+        - ai.py: make_cap_checker_hk.
+
+    RETURNS:
+        list[dict] -- the thinned pool (the whole pool when num_teams is 1 or less).
+    """
+    step = max(1, int(num_teams or 1))
+    if step == 1:
+        return list(pool)
+    groups = {}
+    for p in pool:
+        groups.setdefault(natural_slot_hk(p), []).append(p)
+    keep = []
+    for group in groups.values():
+        group.sort(key=lambda p: (salary_of(p) <= 0, salary_of(p)))
+        keep += group[step // 2::step]
+    return keep
+
+
+def make_cap_checker_hk(roster_slots, team_picks, all_players, team_id, cap, num_teams=1, safety=CAP_SAFETY):
+    """
+    PURPOSE:
+        Build the hockey cap checker (HockeyCapChecker) for one team at this moment.
+
+    ARGUMENTS:
+        the same as make_cap_checker (minus sport), plus
+        num_teams (int) -- how many teams are in the draft (how many share the cheap players).
+
+    CALLED BY:
+        - ai.py:     ai_select_hk.
+        - routes.py: human_cap_warning (hockey only, safety=1.0).
+
+    RETURNS:
+        HockeyCapChecker -- answers .feasible(player) and .warning(player).
+    """
+    full = make_cap_checker('hk', roster_slots, team_picks, all_players, team_id, cap, safety=safety)
+    pool = _thin_pool_hk([p for p in all_players if p.get('team_id', 0) == 0], num_teams)
+    thin = CapChecker(CAP_RULES['hk'], pool, open_slot_labels('hk', roster_slots, team_picks),
+                      full.spent, parse_salary(cap), safety=safety)
+    return HockeyCapChecker(thin, full)
+
+
+def ai_select_hk(team, roster_slots, team_picks, all_players, round_num, cap, salary_cap_enabled, num_teams=1):
+    """
+    PURPOSE:
+        The hockey AI: choose who this AI team drafts now.
+
+        Steps:
+          1. Find the open slots and the "affordable" players (cap check, when a cap is on).
+          2. Berserker roll (berserker.py).
+          3. Tier 1 / tier 2 targets for an open starting slot (tiers.py).
+          4. Pick the slot to fill (eligible_position_hk), filter the pool to players who fit it,
+             and let the team's archetype (AI_FOCUS_TABLE_HK) choose.
+          5. Fallbacks: any affordable player who fits an open slot, then the cheapest who fits.
+
+    ARGUMENTS:
+        team               (dict)       -- the team from the meta file (uses AIFocus, Berserker, team_id).
+        roster_slots       (list[str])  -- HK_ROSTER_SLOTS.
+        team_picks         (list[dict]) -- this team's pick-log entries, oldest first.
+        all_players        (list[dict]) -- the whole pool (drafted players have team_id != 0).
+        round_num          (int)        -- the round number (not used by hockey yet; kept so every
+                                           sport's ai_select_* has the same arguments).
+        cap                (str)        -- the salary cap text from the meta file ("" for none).
+        salary_cap_enabled (bool)       -- True when a cap is set.
+        num_teams          (int)        -- teams in the draft (the cap check plans for them all
+                                           competing for the cheap players; see HockeyCapChecker).
+
+    CALLED BY:
+        - routes.py: make_ai_pick_hk.
+
+    RETURNS:
+        str | None -- the id of the player to draft, or None (routes.py then uses its own fallback).
+    """
+    open_labels = open_position_lottery_hk(roster_slots, team_picks)
+    if not open_labels:
+        return None                                   # roster already full
+
+    config = AI_FOCUS_TABLE_HK.get(int(team.get('AIFocus', 1) or 1), AI_FOCUS_TABLE_HK[1])
+
+    undrafted = [p for p in all_players if p.get('team_id', 0) == 0]
+    if salary_cap_enabled:
+        checker = make_cap_checker_hk(roster_slots, team_picks, all_players, team['team_id'], cap, num_teams)
+        affordable = [p for p in undrafted if checker.feasible(p)]
+    else:
+        affordable = undrafted
+
+    # Berserker: ~70% of the time, a random legal pick
+    if is_berserker(team) and berserker_roll():
+        pick = berserker_pick(affordable, open_labels, can_fill_hk)
+        if pick is not None:
+            return pick
+
+    # Tier 1 / tier 2 players for an open starting slot
+    pick = tier_pick(affordable, tier_group_hk, Counter(open_labels))
+    if pick is not None:
+        return pick
+
+    # The archetype pick for one chosen slot
+    label = eligible_position_hk(open_labels)
+    if label == 'G':
+        pick = auto_select_hk([p for p in affordable if _is_goalie(p)], config['goalie'], three_only=True)
+    elif label == 'BN':
+        skaters = [p for p in affordable if not _is_goalie(p)]
+        have = Counter(e.get('pos') for e in team_picks)                    # e.g. {"C": 2, "LW": 1, ...}
+        thin = [pos for pos in ('C', 'LW', 'RW', 'LD', 'RD') if have[pos] < 2]
+        pool = skaters
+        if thin and random.random() < HK_BENCH_VARIETY:
+            pos = random.choice(thin)                                       # back up a position with no backup yet
+            pool = [p for p in skaters if p.get('short_pos') == pos] or skaters
+        pick = auto_select_hk(pool or affordable, config['skater'])         # skaters first, anybody if none
+    else:
+        pick = auto_select_hk([p for p in affordable if natural_slot_hk(p) == label], config['skater'])
+    if pick is not None:
+        return pick
+
+    # Fallback 1: any affordable player who fits ANY open slot, by salary (best first)
+    fits = [p for p in affordable if any(can_fill_hk(p, l) for l in open_labels)]
+    if fits:
+        return auto_select_hk(fits, ['Salary'] * 6)
+
+    # Fallback 2: the cheapest undrafted player who fits an open slot (keeps a capped team legal)
+    fits = [p for p in undrafted if any(can_fill_hk(p, l) for l in open_labels)]
+    fits.sort(key=lambda p: (salary_of(p) <= 0, salary_of(p), random.random()))
+    return fits[0].get('id') if fits else None
+
+
+# Hockey's salary-cap rules (cap.py: CapRules), added to the shared table above.
+#   natural   his own slot ("G" for goalies)
+#   free      the bench takes anybody
+#   priority  his own slot first, then the bench
+CAP_RULES['hk'] = CapRules(
+    natural=natural_slot_hk,
+    free={'BN': lambda p: True},
+    priority=lambda p: [natural_slot_hk(p), 'BN'],
+)
+_ASSIGN['hk'] = assign_picks_to_slots_hk
