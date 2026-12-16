@@ -1,0 +1,272 @@
+{#-
+  ===========================================================================================
+  hkdraft.html  --  THE HOCKEY DRAFT BOARD.
+
+  The same page as fbdraft.html / bbdraft.html. READ THE NOTES AT THE TOP OF bbdraft.html FIRST (what the page
+  shows, the variables, the HTML ids the JavaScript depends on, the window.DRAFT object, the background overlay).
+  The comments below only say where hockey DIFFERS.
+
+  RENDERED BY
+    routes.py: hk_draft()  (POST /hk_draft)     routes.py: hk_load()  (POST /hk_load)
+    (both go through routes.py: _hk_board, so they always pass the same variables)
+  EXTENDS:  base.html        STYLES: static/hkstyle.css
+  SCRIPTS (in order): draft_hk.js, draft_common.js, poolsearch.js
+
+  HOCKEY SPECIFICS
+    - background picture static/ice.jpg
+    - position tabs: All / C / LW / RW / LD / RD / G
+    - THREE header rows, picked by draft_hk.js (HEAD_FOR_POS_HK): all-head (Pos, Name, Team), skater-head
+      (every skater tab) and goalie-head (the G tab). Each row is a skater or a goalie with its own stat cells.
+    - Real columns  skaters: GP, G, A, PTS, +/-, PIM      goalies: GP, W, GAA, SV%, SO
+      Strat columns skaters: G, AST, Pts, Shots, Off, Def  goalies: Games, GAA, SV%, G CH, REB CH
+      (to change a column: edit BOTH its <th> in the header row and its <td> in the matching row below)
+    - the roster panel uses the one shared roster_slots list (C, LW, RW, LD, RD, G, G, BN x4); no FLEX slots.
+    - logos: the drafting teams use Logos/fictional/hockey/<Team>_hk.png; player rows use Logos/hockey/<TM>.png
+
+  VARIABLES (from the route): draftname, sport ("hk"), current_team, current_team_type, current_pick, draft_log,
+    all_teams, roster_slots, roster_assignments, cap, players, url_by_id.  (Also passed: pool, draft_file.)
+  ===========================================================================================
+-#}
+{% extends "base.html" %}
+{% block title %}Hockey Draft{% endblock %}
+{% block css %}
+  {{ super() }}
+  <link rel="stylesheet" href="{{ url_for('static', filename='hkstyle.css') }}">
+{% endblock %}
+
+{% block scripts %}
+<script>
+/* this draft's server values; everything else lives in static/draft_*.js */
+window.DRAFT = {
+    draftname:       {{ draftname|tojson }},
+    sport:           {{ sport|tojson }},
+    currentTeam:     {{ current_team|tojson }},
+    currentTeamType: {{ current_team_type|tojson }},
+    currentPick:     {{ (current_pick if current_pick is defined else draft_log|length + 1)|tojson }},
+    hasPicks:        {{ (draft_log|length > 0)|tojson }},
+    teams:           {{ all_teams|tojson }},
+    rosterSize:      {{ roster_slots|length }},
+    cap:             {{ cap|tojson }},
+    initialLog:      {{ draft_log|tojson }},
+    labels:          {}
+};
+</script>
+<script src="{{ url_for('static', filename='draft_hk.js') }}"></script>
+<script src="{{ url_for('static', filename='draft_common.js') }}"></script>
+<script src="{{ url_for('static', filename='poolsearch.js') }}"></script>
+{% endblock %}
+
+{% block body %}
+{# show_salary: the Salary columns only appear when this draft has a cap. #}
+{% set show_salary = (cap|string|replace(',', '')|replace('$', '')|float(0)) > 0 %}
+{# the faded rink picture behind everything (same trick as the other boards) #}
+<div style="position:fixed;inset:0;background:url('{{ url_for('static', filename='ice.jpg') }}') center/cover;opacity:0.3;z-index:9999;pointer-events:none;"></div>
+
+<div class="nav-strip">
+    <a href="{{ url_for('main.start_hockey') }}"> Home</a>
+    <a href="{{ url_for('main.hk_export', draftname=draftname) }}" style="margin-left:16px">Export Excel</a>
+    <a href="{{ url_for('main.log_export', sport=sport, draftname=draftname) }}" style="margin-left:16px">Export Log</a>
+    <a href="{{ url_for('main.hk_report', draftname=draftname) }}" style="margin-left:16px">Export Report</a>
+    <a href="{{ url_for('main.hk_report', draftname=draftname, view=1) }}" target="_blank" style="margin-left:16px">View Report</a>
+</div>
+
+<!-- ── Logo Strip ── -->
+<div class="logo-strip" id="logoStrip"></div>
+
+<!-- Draft Ticker -->
+<div class="draft-ticker">
+    <div class="ticker-announcement" id="tickerAnnouncement">Draft starting...</div>
+    <div class="ticker-controls">
+    <button id="draftToggleBtn" class="btn-toggle-draft" onclick="toggleDraft()">{{ 'Resume Draft' if draft_log else 'Start Draft' }}</button>
+    <div class="ticker-timer" id="tickerTimer">2:00</div>
+</div>
+</div>
+
+<!-- ── 3-pane Draft Body ── -->
+<div class="draft-body">
+
+<div class="pane-left">
+    <h6>Draft Log</h6>
+    <div id="draftLog">
+        {% for entry in draft_log %}
+        <div class="log-entry">{{ entry.pick }}. {{ entry.team }} — {{ entry.pos }} {{ entry.player }}</div>
+        {% else %}
+        <div class="log-empty">No picks yet</div>
+        {% endfor %}
+    </div>
+</div>
+
+  <!-- Center: player pool -->
+<div class="pane-center">
+    <div class="pane-center-header">
+        <div class="draft-title">{{ draftname }} — Player Pool</div>
+        <div class="pos-filter">
+            <button class="btn-pos active" onclick="filterPos(this,'ALL')">All</button>
+            <button class="btn-pos" onclick="filterPos(this,'C')">C</button>
+            <button class="btn-pos" onclick="filterPos(this,'LW')">LW</button>
+            <button class="btn-pos" onclick="filterPos(this,'RW')">RW</button>
+            <button class="btn-pos" onclick="filterPos(this,'LD')">LD</button>
+            <button class="btn-pos" onclick="filterPos(this,'RD')">RD</button>
+            <button class="btn-pos" onclick="filterPos(this,'G')">G</button>
+        </div>
+        <div class="pool-tools">
+            <input id="playerSearch" class="pool-search" type="search" autocomplete="off"
+                   placeholder="Search first or last name   ( / )">
+            <span id="searchCount" class="search-count"></span>
+            <select id="statView" onchange="switchStatView(this.value)" class="roster-select" style="width:140px;">
+                <option value="real">Real Stats</option>
+                <option value="strat">Strat Stats</option>
+            </select>
+        </div>
+    </div>
+
+    <table class="player-table">
+    <thead id="tableHead">
+      <tr id="all-head">
+          <th onclick="sortTable(this)">Pos <span class="sort-icon">↕</span></th>
+          <th onclick="sortTable(this)">Name <span class="sort-icon">↕</span></th>
+          <th onclick="sortTable(this)">Team <span class="sort-icon">↕</span></th>
+      </tr>
+      <tr id="skater-head" style="display:none">
+          <th onclick="sortTable(this)">Pos <span class="sort-icon">↕</span></th>
+          <th onclick="sortTable(this)">Name <span class="sort-icon">↕</span></th>
+          <th onclick="sortTable(this)">Team <span class="sort-icon">↕</span></th>
+          <th class="stat-real" onclick="sortTable(this)">GP <span class="sort-icon">↕</span></th>
+          <th class="stat-real" onclick="sortTable(this)">G <span class="sort-icon">↕</span></th>
+          <th class="stat-real" onclick="sortTable(this)">A <span class="sort-icon">↕</span></th>
+          <th class="stat-real" onclick="sortTable(this)">PTS <span class="sort-icon">↕</span></th>
+          <th class="stat-real" onclick="sortTable(this)">+/- <span class="sort-icon">↕</span></th>
+          <th class="stat-real" onclick="sortTable(this)">PIM <span class="sort-icon">↕</span></th>
+          {% if show_salary %}<th class="stat-real" onclick="sortTable(this)">Salary <span class="sort-icon">↕</span></th>{% endif %}
+          <th class="stat-strat" onclick="sortTable(this)">G <span class="sort-icon">↕</span></th>
+          <th class="stat-strat" onclick="sortTable(this)">AST <span class="sort-icon">↕</span></th>
+          <th class="stat-strat" onclick="sortTable(this)">Pts <span class="sort-icon">↕</span></th>
+          <th class="stat-strat" onclick="sortTable(this)">Shots <span class="sort-icon">↕</span></th>
+          <th class="stat-strat" onclick="sortTable(this)">Off <span class="sort-icon">↕</span></th>
+          <th class="stat-strat" onclick="sortTable(this)">Def <span class="sort-icon">↕</span></th>
+          {% if show_salary %}<th class="stat-strat" onclick="sortTable(this)">Salary <span class="sort-icon">↕</span></th>{% endif %}
+      </tr>
+      <tr id="goalie-head" style="display:none">
+          <th onclick="sortTable(this)">Pos <span class="sort-icon">↕</span></th>
+          <th onclick="sortTable(this)">Name <span class="sort-icon">↕</span></th>
+          <th onclick="sortTable(this)">Team <span class="sort-icon">↕</span></th>
+          <th class="stat-real" onclick="sortTable(this)">GP <span class="sort-icon">↕</span></th>
+          <th class="stat-real" onclick="sortTable(this)">W <span class="sort-icon">↕</span></th>
+          <th class="stat-real" onclick="sortTable(this)">GAA <span class="sort-icon">↕</span></th>
+          <th class="stat-real" onclick="sortTable(this)">SV% <span class="sort-icon">↕</span></th>
+          <th class="stat-real" onclick="sortTable(this)">SO <span class="sort-icon">↕</span></th>
+          {% if show_salary %}<th class="stat-real" onclick="sortTable(this)">Salary <span class="sort-icon">↕</span></th>{% endif %}
+          <th class="stat-strat" onclick="sortTable(this)">Games <span class="sort-icon">↕</span></th>
+          <th class="stat-strat" onclick="sortTable(this)">GAA <span class="sort-icon">↕</span></th>
+          <th class="stat-strat" onclick="sortTable(this)">SV% <span class="sort-icon">↕</span></th>
+          <th class="stat-strat" onclick="sortTable(this)">G CH <span class="sort-icon">↕</span></th>
+          <th class="stat-strat" onclick="sortTable(this)">REB CH <span class="sort-icon">↕</span></th>
+          {% if show_salary %}<th class="stat-strat" onclick="sortTable(this)">Salary <span class="sort-icon">↕</span></th>{% endif %}
+      </tr>
+    </thead>
+</table>
+
+<div class="pane-center-scroll">
+  <table class="player-table">
+      <tbody id="playerBody">
+  {% for p in players %}
+  {% if p.kind == "goalie" %}
+    <tr data-pos="{{ p.short_pos }}" data-kind="{{ p.kind }}" data-id="{{ p.id }}" data-sal="{{ p.Salary }}" data-url="{{ p.HockeyReferenceURL }}">
+        <td class="pos-badge">{{ p.short_pos }}</td>
+        <td>{{ p.FirstName }} {{ p.LastName }}</td>
+        <td class="team-cell">
+          {% if p.TM %}
+          <img class="team-logo"
+               src="https://filedn.com/limKzbrdG9qBWDCDLoyNoHF/files/Logos/hockey/{{ p.TM }}.png"
+               alt="{{ p.TM }}" title="{{ p.TM }}"
+               onerror="this.style.display='none'; this.nextElementSibling.classList.remove('visually-hidden');">
+          <span class="visually-hidden">{{ p.TM }}</span>
+          {% endif %}
+        </td>
+        <td class="stat-real">{{ p['goalie_games'] if p['goalie_games'] is defined and p['goalie_games'] not in (None, '') else '—' }}</td>
+        <td class="stat-real">{{ p['goalie_wins'] if p['goalie_wins'] is defined and p['goalie_wins'] not in (None, '') else '—' }}</td>
+        <td class="stat-real">{{ p['goals_against_avg'] if p['goals_against_avg'] is defined and p['goals_against_avg'] not in (None, '') else '—' }}</td>
+        <td class="stat-real">{{ p['save_pct_goalie'] if p['save_pct_goalie'] is defined and p['save_pct_goalie'] not in (None, '') else '—' }}</td>
+        <td class="stat-real">{{ p['goalie_shutouts'] if p['goalie_shutouts'] is defined and p['goalie_shutouts'] not in (None, '') else '—' }}</td>
+        {% if show_salary %}<td class="stat-real">{{ p.Salary if p.Salary is defined else '—' }}</td>{% endif %}
+        <td class="stat-strat">{{ p['GAMES'] if p['GAMES'] is defined and p['GAMES'] not in (None, '') else '—' }}</td>
+        <td class="stat-strat">{{ p['GAA'] if p['GAA'] is defined and p['GAA'] not in (None, '') else '—' }}</td>
+        <td class="stat-strat">{{ p['SV%'] if p['SV%'] is defined and p['SV%'] not in (None, '') else '—' }}</td>
+        <td class="stat-strat">{{ p['G CH'] if p['G CH'] is defined and p['G CH'] not in (None, '') else '—' }}</td>
+        <td class="stat-strat">{{ p['REB CH'] if p['REB CH'] is defined and p['REB CH'] not in (None, '') else '—' }}</td>
+        {% if show_salary %}<td class="stat-strat">{{ p.Salary if p.Salary is defined else '—' }}</td>{% endif %}
+    </tr>
+  {% else %}
+    <tr data-pos="{{ p.short_pos }}" data-kind="{{ p.kind }}" data-id="{{ p.id }}" data-sal="{{ p.Salary }}" data-url="{{ p.HockeyReferenceURL }}">
+        <td class="pos-badge">{{ p.short_pos }}</td>
+        <td>{{ p.FirstName }} {{ p.LastName }}</td>
+        <td class="team-cell">
+          {% if p.TM %}
+          <img class="team-logo"
+               src="https://filedn.com/limKzbrdG9qBWDCDLoyNoHF/files/Logos/hockey/{{ p.TM }}.png"
+               alt="{{ p.TM }}" title="{{ p.TM }}"
+               onerror="this.style.display='none'; this.nextElementSibling.classList.remove('visually-hidden');">
+          <span class="visually-hidden">{{ p.TM }}</span>
+          {% endif %}
+        </td>
+        <td class="stat-real">{{ p['games'] if p['games'] is defined and p['games'] not in (None, '') else '—' }}</td>
+        <td class="stat-real">{{ p['goals'] if p['goals'] is defined and p['goals'] not in (None, '') else '—' }}</td>
+        <td class="stat-real">{{ p['assists'] if p['assists'] is defined and p['assists'] not in (None, '') else '—' }}</td>
+        <td class="stat-real">{{ p['points'] if p['points'] is defined and p['points'] not in (None, '') else '—' }}</td>
+        <td class="stat-real">{{ p['plus_minus'] if p['plus_minus'] is defined and p['plus_minus'] not in (None, '') else '—' }}</td>
+        <td class="stat-real">{{ p['pen_min'] if p['pen_min'] is defined and p['pen_min'] not in (None, '') else '—' }}</td>
+        {% if show_salary %}<td class="stat-real">{{ p.Salary if p.Salary is defined else '—' }}</td>{% endif %}
+        <td class="stat-strat">{{ p['G'] if p['G'] is defined and p['G'] not in (None, '') else '—' }}</td>
+        <td class="stat-strat">{{ p['AST'] if p['AST'] is defined and p['AST'] not in (None, '') else '—' }}</td>
+        <td class="stat-strat">{{ p['Pts'] if p['Pts'] is defined and p['Pts'] not in (None, '') else '—' }}</td>
+        <td class="stat-strat">{{ p['SHOTS'] if p['SHOTS'] is defined and p['SHOTS'] not in (None, '') else '—' }}</td>
+        <td class="stat-strat">{{ p['OFF'] if p['OFF'] is defined and p['OFF'] not in (None, '') else '—' }}</td>
+        <td class="stat-strat">{{ p['DEF'] if p['DEF'] is defined and p['DEF'] not in (None, '') else '—' }}</td>
+        {% if show_salary %}<td class="stat-strat">{{ p.Salary if p.Salary is defined else '—' }}</td>{% endif %}
+    </tr>
+  {% endif %}
+  {% endfor %}
+</tbody>
+</table>
+  </div>
+    <div class="player-select-bar" id="selectBar">
+        <div class="selected-name" id="selectedName">Click a player to select</div>
+        <div class="selected-stats" id="selectedStats"></div>
+        <button class="btn-draft" id="draftBtn" onclick="draftPlayer()">Draft</button>
+    </div>
+</div>
+
+  <!-- Right: on-the-clock team roster -->
+  <div class="pane-right">
+    <h6>On the Clock</h6>
+    <div class="on-clock" id="clockTeam">{{ current_team }}</div>
+    <select id="rosterSelect" onchange="showRoster(this.value)" class="roster-select">
+    {% for team in all_teams %}
+    <option value="{{ team.name }}" {{ 'selected' if team.name == current_team else '' }}>
+        {{ team.name }}
+    </option>
+    {% endfor %}
+    </select>
+    <div class="salary-left" id="salaryLeft" style="display:none"></div>
+    {% for team in all_teams %}
+<div class="roster-team" id="roster-{{ team.name }}" style="display:none">
+    <div class="t-name">{{ team.name }}</div>
+    {% set assigned = roster_assignments[team.team_id] %}
+    {% for slot in roster_slots %}
+    {% set pick = assigned[loop.index0] %}
+    {% if pick %}
+    <div class="t-pick filled" data-slot="{{ slot }}" id="slot-{{ team.name }}-{{ loop.index0 }}">
+        {{ pick.pos }}: {% set nm = pick.player %}{% set u = url_by_id.get(pick.id|string) %}{% if u %}<a class="pl-link" href="{{ u }}" target="_blank" rel="noopener noreferrer">{{ nm }}</a>{% else %}{{ nm }}{% endif %}
+    </div>
+    {% else %}
+    <div class="t-pick" data-slot="{{ slot }}" id="slot-{{ team.name }}-{{ loop.index0 }}">
+        {{ slot }}: —
+    </div>
+    {% endif %}
+    {% endfor %}
+</div>
+{% endfor %}
+</div>
+
+</div>
+{% endblock %}

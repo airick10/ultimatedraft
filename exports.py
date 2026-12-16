@@ -1,5 +1,7 @@
 """
-exports.py: Excel export for a baseball draft.
+exports.py: Excel exports, the plain-text log and the HTML reports for all four sports.
+(The notes just below describe the BASEBALL Excel layout; hockey's layout is explained in its own
+section at the end of this file.)
 
 Per team, two sheets: "<Team>Hitters" and "<Team>Pitchers".
   row 1   headers
@@ -20,7 +22,7 @@ from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
 
 from .ai import parse_salary
-from .services import load_baseball_meta, load_basketball_meta, load_football_meta, unit_label
+from .services import load_baseball_meta, load_basketball_meta, load_football_meta, load_hockey_meta, unit_label
 
 from urllib.parse import quote
 
@@ -523,8 +525,9 @@ def build_fb_workbook(draftname):
 
 # ---------- draft log (.txt), all sports ----------
 
-SPORT_NAMES = {"bb": "Baseball", "bk": "Basketball", "fb": "Football"}
-_META_LOADERS = {"bb": load_baseball_meta, "bk": load_basketball_meta, "fb": load_football_meta}
+SPORT_NAMES = {"bb": "Baseball", "bk": "Basketball", "fb": "Football", "hk": "Hockey"}
+_META_LOADERS = {"bb": load_baseball_meta, "bk": load_basketball_meta, "fb": load_football_meta,
+                 "hk": load_hockey_meta}
 
 GROUP_BY_ROUND = True    # False = one flat list, exactly like the on-screen log
 
@@ -1354,4 +1357,265 @@ def build_fb_report_context(draftname):
         "generated":   datetime.now().strftime("%Y-%m-%d %H:%M"),
         "teams":       teams,
         "rankings":    build_rankings(teams, FB_RANK_SPEC),
+    }
+
+
+# =============================================================================================
+# HOCKEY: Excel workbook and HTML report
+# =============================================================================================
+# Excel: one tab per team. Two stacked blocks, each with its own header row (the JSON key names, like
+# the basketball export), a pink average row, then the players in draft order:
+#   SKATERS   rows 1-2 header + average, then the skaters
+#   (one blank row)
+#   GOALIES   header + average, then the goalies
+# To add or drop a column, edit HK_SKATER_KEYS / HK_GOALIE_KEYS ("__name__" = "First Last").
+
+HK_SKATER_KEYS = [
+    "TM", "__name__", "Position", "Salary",
+    "games", "goals", "assists", "points", "plus_minus", "pen_min",
+    "goals_ev", "goals_pp", "goals_sh", "goals_gw", "assists_es", "assists_pp", "assists_sh",
+    "shots", "shot_pct",
+    "GP", "G", "AST", "Pts", "PIM", "PPG", "SHG", "SHOTS", "SHT PCT",
+    "TEND", "INT", "SKATE", "SHORT", "FACE OFF", "PASS", "OFF", "DEF", "BKW", "PEN", "BOX AST",
+    "OSGR-ES", "OSGC-ES", "ISGR-ES", "ISGC-ES", "RBGR-ES", "RBGC-ES",
+    "OSGR-PP", "OSGC-PP", "ISGR-PP", "ISGC-PP", "RBGR-PP", "RBGC-PP",
+]
+
+HK_GOALIE_KEYS = [
+    "TM", "__name__", "Position", "Salary",
+    "goalie_games", "goalie_starts", "goalie_wins", "goalie_losses", "goalie_ties",
+    "goalie_goals_against", "shots_against_goalie", "goalie_saves", "save_pct_goalie",
+    "goals_against_avg", "goalie_shutouts", "goalie_min", "quality_starts", "quality_starts_pct",
+    "goalie_really_bad_starts", "ga_pct_minus", "gs_above_avg", "goals_against_avg_adjusted", "gps",
+    "GAMES", "MINS", "GAA", "ShO", "ENG", "SHOTS", "GOALS", "SV%", "ST%", "AST", "PIM", "PEN",
+    "G CH", "REB CH", "PEN CH", "BK CH",
+]
+
+# Keys that are text, never averaged (plus the shared NO_AVG_KEYS set).
+HK_TEXT_KEYS = {"TM", "Position", "PASS", "PEN", "INT", "SKATE", "SHORT", "TEND"}
+
+
+def _hk_columns(keys):
+    """[(header, key), ...] for a hockey block. The name column's header reads "Name"."""
+    return [("Name", k) if k == "__name__" else (k, k) for k in keys]
+
+
+def _hk_width(key):
+    """Column width for a hockey key."""
+    return {"TM": 6, "__name__": 22, "Position": 8, "Salary": 13}.get(key, max(8, len(key) + 3))
+
+
+def _write_hk_block(ws, top, columns, players, first_block):
+    """
+    PURPOSE:
+        Write one hockey block (skaters or goalies) starting at row `top`: header row, average row,
+        then the players.
+
+    ARGUMENTS:
+        ws          -- the worksheet.
+        top         (int)        -- the header row's number.
+        columns     (list)       -- [(header, key), ...] from _hk_columns.
+        players     (list[dict]) -- the players, in draft order.
+        first_block (bool)       -- True for the top block (it sets the column widths).
+
+    CALLED BY:
+        - exports.py: _write_hk_sheet.
+
+    RETURNS:
+        int -- the last row used.
+    """
+    for c, (header, key) in enumerate(columns, start=1):
+        cell = ws.cell(row=top, column=c, value=header)
+        cell.font = Font(bold=True)
+        if first_block:
+            ws.column_dimensions[get_column_letter(c)].width = _hk_width(key)
+
+    first, last = top + 2, top + 1 + len(players)
+    avg_cols = [(h, "__blank__" if k in HK_TEXT_KEYS else k) for h, k in columns]   # no average for text columns
+    _write_avg_row(ws, avg_cols, top + 1, first, last, players)
+
+    for r, player in enumerate(players, start=first):
+        for c, (header, key) in enumerate(columns, start=1):
+            if key == "__name__":
+                value = f"{player.get('FirstName', '')} {player.get('LastName', '')}".strip()
+            elif key in HK_TEXT_KEYS:
+                value = str(player.get(key) or "").strip() or None
+            else:
+                value = cell_value(key, player)
+                if isinstance(value, str) and value.upper() == "N/A":
+                    value = None                                    # "N/A" in the data: leave the cell empty
+            cell = ws.cell(row=r, column=c, value=value)
+            if key in SALARY_KEYS:
+                cell.number_format = "$#,##0"
+    return max(last, top + 1)
+
+
+def _write_hk_sheet(ws, skaters, goalies):
+    """
+    PURPOSE:
+        Fill one team's tab: the skaters block, a blank row, then the goalies block.
+
+    ARGUMENTS:
+        ws       -- the worksheet.
+        skaters  (list[dict]) -- the team's skaters, in draft order.
+        goalies  (list[dict]) -- the team's goalies, in draft order.
+
+    CALLED BY:
+        - exports.py: build_hk_workbook.
+
+    RETURNS:
+        None.
+    """
+    end = _write_hk_block(ws, 1, _hk_columns(HK_SKATER_KEYS), skaters, True)
+    _write_hk_block(ws, end + 2, _hk_columns(HK_GOALIE_KEYS), goalies, False)
+    ws.freeze_panes = "C3"     # keeps the skater header, its average row, TM and Name in view
+
+
+def build_hk_workbook(draftname):
+    """
+    PURPOSE:
+        Build the hockey Excel workbook: one tab per team (named after the team).
+
+    ARGUMENTS:
+        draftname (str) -- the draft's name.
+
+    CALLED BY:
+        - routes.py: hk_export.
+
+    RETURNS:
+        openpyxl.Workbook -- ready to save.
+    """
+    meta, players, pick_order = _load_draft(draftname, "hk")
+    wb = Workbook()
+    wb.remove(wb.active)
+    used = set()
+    for team in meta["teams"]:
+        mine = [p for p in players if p.get("team_id", 0) == team["team_id"]]
+        mine.sort(key=lambda p: pick_order.get(str(p.get("id")), 10**9))
+        _write_hk_sheet(
+            wb.create_sheet(_sheet_title(team["team_name"], used)),
+            [p for p in mine if p.get("kind") != "goalie"],
+            [p for p in mine if p.get("kind") == "goalie"],
+        )
+    return wb
+
+
+# --- the HTML report ---------------------------------------------------------------------------
+HK_SEAL_DIR = f"{LOGO_ROOT}/hockey"          # NHL logos for the TM code, same folder as the draft board
+HK_POS_COL  = _fcol("Pos", "short_pos", kind="text")
+HK_LEAD     = [NAME_COL, TEAM_COL, HK_POS_COL]
+
+HK_REAL_SKATER_COLS = HK_LEAD + [
+    _col("GP", "games", "int"), _col("G", "goals", "int"), _col("A", "assists", "int"),
+    _col("PTS", "points", "int"), _col("+/-", "plus_minus", "int"), _col("PIM", "pen_min", "int"),
+    _col("PPG", "goals_pp", "int"), _col("SHG", "goals_sh", "int"), _col("GWG", "goals_gw", "int"),
+    _col("Shots", "shots", "int"), _col("Sh%", "shot_pct", "d1"),
+    _salary(),
+]
+HK_STRAT_SKATER_COLS = HK_LEAD + [
+    _col("GP", "GP", "int"), _col("G", "G", "int"), _col("AST", "AST", "int"), _col("Pts", "Pts", "int"),
+    _col("PIM", "PIM", "int"), _col("SHOTS", "SHOTS", "int"), _col("SHT PCT", "SHT PCT", "d1"),
+    _mixed("Face Off", "FACE OFF"), _mixed("Pass", "PASS", kind="text"),
+    _mixed("Off", "OFF"), _mixed("Def", "DEF"), _mixed("Pen", "PEN", kind="text"),
+    _salary(),
+]
+HK_REAL_GOALIE_COLS = HK_LEAD + [
+    _col("GP", "goalie_games", "int"), _col("W", "goalie_wins", "int"), _col("L", "goalie_losses", "int"),
+    _col("T", "goalie_ties", "int"), _col("GA", "goalie_goals_against", "int"),
+    _col("Saves", "goalie_saves", "int"), _col("SV%", "save_pct_goalie", "rate"),
+    _col("GAA", "goals_against_avg", "d2"), _col("SO", "goalie_shutouts", "int"),
+    _col("GSAA", "gs_above_avg", "d1"),
+    _salary(),
+]
+HK_STRAT_GOALIE_COLS = HK_LEAD + [
+    _col("Games", "GAMES", "int"), _col("GAA", "GAA", "d2"), _mixed("SV%", "SV%"), _col("ShO", "ShO", "int"),
+    _mixed("G CH", "G CH"), _mixed("REB CH", "REB CH"), _mixed("PEN CH", "PEN CH"), _mixed("BK CH", "BK CH"),
+    _salary(),
+]
+
+HK_REAL_SKATER_AGG = {
+    "GP": "sum", "G": "sum", "A": "sum", "PTS": "sum", "+/-": "sum", "PIM": "sum",
+    "PPG": "sum", "SHG": "sum", "GWG": "sum", "Shots": "sum", "Sh%": ("wavg", "Shots"), "Salary": "sum",
+}
+HK_REAL_GOALIE_AGG = {
+    "GP": "sum", "W": "sum", "L": "sum", "T": "sum", "GA": "sum", "Saves": "sum", "SO": "sum", "GSAA": "sum",
+    "SV%": ("wavg", "GP"), "GAA": ("wavg", "GP"), "Salary": "sum",
+}
+HK_STRAT_SKATER_AVG = _avg_map(["GP", "G", "AST", "Pts", "PIM", "SHOTS", "SHT PCT", "Face Off", "Off", "Def"])
+HK_STRAT_GOALIE_AVG = _avg_map(["Games", "GAA", "SV%", "ShO", "G CH", "REB CH", "PEN CH", "BK CH"])
+
+# Team rankings at the bottom of the report. (label, table index, column header, direction)
+#   table index 0 = skaters, 1 = goalies.  direction 1 = higher is better, -1 = lower, 0 = not ranked.
+HK_RANK_SPEC = [
+    {"cls": "real", "title": "Real Stats: team totals and averages", "cols": [
+        ("Goals", 0, "G", 1), ("Assists", 0, "A", 1), ("Points", 0, "PTS", 1), ("+/-", 0, "+/-", 1),
+        ("PP Goals", 0, "PPG", 1), ("PIM", 0, "PIM", 0),
+        ("G Wins", 1, "W", 1), ("G SV%", 1, "SV%", 1), ("G GAA", 1, "GAA", -1), ("G SO", 1, "SO", 1),
+        ("Payroll", None, "__payroll__", 0),
+    ]},
+    {"cls": "strat", "title": "Strat-O-Matic Ratings: team averages", "cols": [
+        ("Skater G", 0, "G", 1), ("Skater Pts", 0, "Pts", 1), ("Skater Shots", 0, "SHOTS", 1),
+        ("Off", 0, "Off", 0), ("Def", 0, "Def", 0),
+        ("G GAA", 1, "GAA", -1), ("G SV%", 1, "SV%", 1),
+        ("Payroll", None, "__payroll__", 0),
+    ]},
+]
+
+
+def build_hk_report_context(draftname):
+    """
+    PURPOSE:
+        Gather everything report.html needs for a HOCKEY draft: per team a Real Stats section and a
+        Strat-O-Matic section, each with a Skaters table and a Goalies table, plus the team rankings.
+
+    ARGUMENTS:
+        draftname (str) -- the draft's name.
+
+    CALLED BY:
+        - routes.py: hk_report.
+
+    RETURNS:
+        dict -- title, sport_label, generated, teams, rankings (the same shape as the other sports).
+    """
+    meta, players, pick_order = _load_draft(draftname, "hk")
+    cap = parse_salary(meta.get("cap"))
+    used = set()
+    teams = []
+    order = {"C": 0, "LW": 1, "RW": 2, "LD": 3, "RD": 4, "G": 5}
+
+    for team in meta["teams"]:
+        mine = [p for p in players if p.get("team_id", 0) == team["team_id"]]
+        mine.sort(key=lambda p: (order.get(p.get("short_pos"), 9), pick_order.get(str(p.get("id")), 10**9)))
+        skaters = [p for p in mine if p.get("kind") != "goalie"]
+        goalies = [p for p in mine if p.get("kind") == "goalie"]
+        payroll = sum(parse_salary(p.get("Salary")) for p in mine)
+        name    = team["team_name"]
+        kw = dict(logo_dir=HK_SEAL_DIR, url_key="HockeyReferenceURL", team_key="TM")
+
+        teams.append({
+            "name":     name,
+            "team_id":  team["team_id"],
+            "slug":     "team-" + _slug(name, used),
+            "is_human": team.get("type") == "human",
+            "logo":     f"{LOGO_ROOT}/fictional/hockey/{quote(name)}_hk.png",
+            "payroll":  payroll,
+            "meta":     _team_meta_line([f"{len(skaters)} skaters", f"{len(goalies)} goalies"], payroll, cap),
+            "sections": [
+                {"cls": "real", "title": "Real Stats", "tables": [
+                    _table("Skaters", HK_REAL_SKATER_COLS, skaters, HK_REAL_SKATER_AGG, "Total", **kw),
+                    _table("Goalies", HK_REAL_GOALIE_COLS, goalies, HK_REAL_GOALIE_AGG, "Total", **kw),
+                ]},
+                {"cls": "strat", "title": "Strat-O-Matic Ratings", "tables": [
+                    _table("Skaters", HK_STRAT_SKATER_COLS, skaters, HK_STRAT_SKATER_AVG, "Average", **kw),
+                    _table("Goalies", HK_STRAT_GOALIE_COLS, goalies, HK_STRAT_GOALIE_AVG, "Average", **kw),
+                ]},
+            ],
+        })
+
+    return {
+        "title":       draftname,
+        "sport_label": "Hockey",
+        "generated":   datetime.now().strftime("%Y-%m-%d %H:%M"),
+        "teams":       teams,
+        "rankings":    build_rankings(teams, HK_RANK_SPEC),
     }

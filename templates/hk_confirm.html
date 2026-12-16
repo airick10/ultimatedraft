@@ -1,0 +1,52 @@
+{#-
+  ===========================================================================================
+  hk_confirm.html  --  the HOCKEY CONFIRM PAGE.
+
+  The same wrapper as bb_confirm.html (read the notes at the top of that file, including the list of variables
+  the route passes in); only the values below differ.
+
+  RENDERED BY:   routes.py: hk_confirm()  (a POST to "/hk_confirm").
+  EXTENDS:       base.html          INCLUDES: partials/confirm_ui.html          SCRIPT: static/confirm.js
+
+  DIFFERENCES FROM bb_confirm.html
+    - tab title "Hockey Draft"; background picture static/hk_back.jpg; theme "theme-hockey"
+    - pos_field is "Pos" (services.py: _hockey_person copies each skater's Position into "Pos"; goalies get "G")
+    - six groups: Centers, Left Wings, Right Wings, Left D, Right D (2 per team each) and Goalies (3 per team).
+      The multipliers match the Random pool in services.py: load_hockey.
+  ===========================================================================================
+-#}
+{% extends "base.html" %}
+{% block title %}Hockey Draft{% endblock %}
+{% block css %}
+  {{ super() }}
+  <link rel="stylesheet" href="{{ url_for('static', filename='confirm.css') }}">
+  {# PAGE BACKGROUND: the hockey picture (static/hk_back.jpg), covering the window, fixed in place. #}
+  <style>
+    body { background: #0b1220 url("{{ url_for('static', filename='hk_back.jpg') }}") center center / cover no-repeat fixed; }
+  </style>
+{% endblock %}
+{% block scripts %}
+  <script src="{{ url_for('static', filename='confirm.js') }}"></script>
+{% endblock %}
+
+
+{% block body %}
+  {# cfg for hockey (see bb_confirm.html for what each key means). #}
+  {% set cfg = {
+    'sport': 'Hockey',
+    'home': url_for('main.start_hockey'),
+    'confirm': url_for('main.hk_confirm'),
+    'draft': url_for('main.hk_draft'),
+    'logo_dir': 'hockey', 'logo_code': 'hk',
+    'pos_field': 'Pos',
+    'groups': [
+      {'code': 'C',  'title': 'Centers',     'match': ['C'],  'mult': 2},
+      {'code': 'LW', 'title': 'Left Wings',  'match': ['LW'], 'mult': 2},
+      {'code': 'RW', 'title': 'Right Wings', 'match': ['RW'], 'mult': 2},
+      {'code': 'LD', 'title': 'Left D',      'match': ['LD'], 'mult': 2},
+      {'code': 'RD', 'title': 'Right D',     'match': ['RD'], 'mult': 2},
+      {'code': 'G',  'title': 'Goalies',     'match': ['G'],  'mult': 3},
+    ]
+  } %}
+  {% include "partials/confirm_ui.html" %}
+{% endblock %}

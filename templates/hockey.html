@@ -1,0 +1,46 @@
+{#-
+  ===========================================================================================
+  hockey.html  --  the HOCKEY SETUP PAGE.
+
+  The same wrapper as baseball.html (read the notes at the top of that file); only the values below differ.
+
+  RENDERED BY:   routes.py: start_hockey()  (the "/hockey" address).
+  EXTENDS:       base.html          INCLUDES: partials/setup_ui.html          SCRIPT: static/setup.js
+  VARIABLES PASSED IN BY THE ROUTE: saved_drafts, cap_default, cap_options (the same as baseball).
+
+  DIFFERENCES FROM baseball.html
+    - tab title "Hockey Draft"
+    - background picture static/hk_back.jpg (swap in your own picture with the same file name)
+    - cfg points at the hockey routes (hk_load, hk_delete, hk_confirm, show_hk_logos)
+    - cfg 'sport' is 'Hockey', so the theme class is "theme-hockey" (ice blue; see themes.css)
+  ===========================================================================================
+-#}
+{% extends "base.html" %}
+{% block title %}Hockey Draft{% endblock %}
+{% block css %}
+  {{ super() }}
+  <link rel="stylesheet" href="{{ url_for('static', filename='confirm.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='setup.css') }}">
+  {# PAGE BACKGROUND: the hockey picture (static/hk_back.jpg), covering the window, fixed in place. #}
+  <style>
+    body { background: #0b1220 url("{{ url_for('static', filename='hk_back.jpg') }}") center center / cover no-repeat fixed; }
+  </style>
+{% endblock %}
+{% block scripts %}
+  {{ super() }}
+  <script src="{{ url_for('static', filename='setup.js') }}"></script>
+{% endblock %}
+
+{% block body %}
+  {# cfg for hockey (see baseball.html for what each key means). #}
+  {% set cfg = {
+    'sport': 'Hockey',
+    'home': url_for('main.index'),
+    'load': url_for('main.hk_load'),
+    'delete': url_for('main.hk_delete'),
+    'confirm': url_for('main.hk_confirm'),
+    'logos': url_for('main.show_hk_logos'),
+    'cap_presets': []
+  } %}
+  {% include "partials/setup_ui.html" %}
+{% endblock %}

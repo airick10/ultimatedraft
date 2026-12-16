@@ -85,3 +85,16 @@
   --font-display:'Teko', Impact, sans-serif;         /* condensed sports-style titles */
   --font:'Barlow', system-ui, sans-serif;
 }
+
+/* ------------------------------------------------------------------------------------------
+   HOCKEY  (class "theme-hockey", used on hockey.html and hk_confirm.html)
+   ------------------------------------------------------------------------------------------ */
+.theme-hockey{
+  --accent:#38bdf8;                         /* ice blue */
+  --accent-hover:#7dd3fc;                   /* lighter blue for hover */
+  --accent-ink:#04121f;                     /* very dark navy text on blue */
+  --accent-soft:rgba(56,189,248,.16);       /* faint blue tint */
+  --overlay:rgba(3,10,22,.58);              /* dark navy layer over the picture */
+  --font-display:'Russo One', Impact, sans-serif;    /* blocky, arena-scoreboard titles */
+  --font:'Barlow', system-ui, sans-serif;
+}
