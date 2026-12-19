@@ -66,13 +66,13 @@
   {# GOOGLE FONTS. The two "preconnect" lines warm up the connection to Google so the fonts load faster.
      The long link then downloads every font family the site uses:
         Commissioner, Texturina, Alfa Slab One (baseball titles), Barlow (body text on setup / confirm pages),
-        Bebas Neue (basketball titles), Teko (football titles), Russo One (hockey titles and draft board).
+        Bebas Neue (basketball titles), Teko (football titles), Offside (hockey titles and draft board).
      "display=swap" shows text in a fallback font immediately and swaps in the real font when it arrives.
      TO ADD A FONT: add  &family=Font+Name:wght@400;700  before &display=swap (spaces become +), then use it in
      CSS (confirm.css / themes.css). The README has the full steps. #}
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Commissioner:wght@100..900&family=Texturina:ital,opsz,wght@0,12..72,100..900;1,12..72,100..900&family=Alfa+Slab+One&family=Barlow:wght@400;500;600;700&family=Bebas+Neue&family=Teko:wght@400;500;600;700&family=Russo+One&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Commissioner:wght@100..900&family=Texturina:ital,opsz,wght@0,12..72,100..900;1,12..72,100..900&family=Alfa+Slab+One&family=Barlow:wght@400;500;600;700&family=Bebas+Neue&family=Teko:wght@400;500;600;700&family=Offside&display=swap" rel="stylesheet">
 
   <!-- loads last so it wins over the sport stylesheets and Bootstrap -->
   {# responsive.css: the tablet and phone layouts. It is placed AFTER everything above on purpose, so its rules

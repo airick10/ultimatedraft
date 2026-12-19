@@ -95,6 +95,6 @@
   --accent-ink:#04121f;                     /* very dark navy text on blue */
   --accent-soft:rgba(56,189,248,.16);       /* faint blue tint */
   --overlay:rgba(3,10,22,.58);              /* dark navy layer over the picture */
-  --font-display:'Russo One', Impact, sans-serif;    /* blocky, arena-scoreboard titles */
+  --font-display:'Offside', Impact, sans-serif;      /* rounded, sporty hockey titles */
   --font:'Barlow', system-ui, sans-serif;
 }
