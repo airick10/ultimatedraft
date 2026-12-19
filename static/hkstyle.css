@@ -4,7 +4,7 @@
    It started as a copy of fbstyle.css (the football board), so READ THE NOTES IN fbstyle.css for what each
    block does. The differences:
      - the gold accent (#c9a84c) is ice blue (#38bdf8) everywhere, including the glow colors
-     - the pool's font is 'Russo One' (a Google font linked in base.html) instead of the football TTF
+     - the pool's font is 'Offside' (a Google font linked in base.html) instead of the football TTF
    The neon-green "on the clock" / Draft button color and the red AI color are unchanged.
    =========================================================================================== */
 /* ===========================================================================================
@@ -64,6 +64,9 @@
   }
   /* The logo picture with its gold glow (48px tall), strengthening on hover. */
   .logo-wrap img {
+    display:block;           /* a block image keeps its 48px height even while it is loading or missing, */
+    margin:0 auto;           /* so the strip never shrinks and the page never jumps (hockey's team logos  */
+    max-width:100%;          /* don't all exist yet, and a missing one used to collapse the strip each pick) */
     height:48px;
     width:auto;
     object-fit:contain;
@@ -297,7 +300,7 @@
     border-collapse: separate;
     border-spacing: 0;
     font-size: .8rem;
-    font-family: 'Russo One', 'Barlow', sans-serif;
+    font-family: 'Offside', 'Barlow', sans-serif;
 }
 
 /* column widths */
